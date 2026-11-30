@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [12.5.0] - 2026-11-30
+
+Card parses change only for an AirCurve day whose Mode a card has shown (an
+AirCurve 11's 4 and 8, an AirCurve 10's 6): its bi-level pressures are its
+active therapy's. Every other parse is unchanged.
 
 ### An AirCurve day's pressures are its active therapy's (TherapyProfile.h)
 
