@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [12.6.0] - 2026-11-30
+
+Card parses are unchanged; a Summary day gains two percentile sets.
 
 ### An AirSense 11 Summary day carries its Ti and I:E ratio
 
