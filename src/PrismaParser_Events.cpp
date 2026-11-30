@@ -24,7 +24,25 @@ std::optional<EventType> PrismaParser::mapRespEventId(int id) {
         case 151: return EventType::FLOW_LIMITATION;
         case 161: return EventType::LARGE_LEAK;
         case 181: return EventType::CSR;
-        default:  return std::nullopt;
+        default:  break;
+    }
+    // Seen, meaning open (ingest SDD-064 D4): kept, in no index.
+    if (isKnownUnnamedRespEventId(id)) return EventType::OTHER;
+    return std::nullopt;
+}
+
+// ingest SDD-064 §1: a SMART max (fw 3.19) wrote these on the bench, 2026-11-30.
+// 330 twice inside a short run; 1230, 1240 and 1241 together at the run's
+// start (EndTime 1). What each one means is not established, so none is named
+// and none may count toward an index: an apnea or hypopnea guessed from a
+// number is worse than a missing one. Named later from a real night beside the
+// maker's own view of it.
+bool PrismaParser::isKnownUnnamedRespEventId(int id) {
+    switch (id) {
+        case 330: case 1230: case 1240: case 1241:
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -61,6 +79,16 @@ std::string extractAttr(const std::string& line, const std::string& attr) {
     return "";
 }
 
+// What one element was, for the tail read's bookkeeping.
+enum class ElementKind { Other, RespKept, RespUnknown, Device };
+
+// One element (or one line holding it) of an event XML: a RespEvent becomes a
+// SleepEvent, a DeviceEvent a setting. Shared by the whole-file read and the
+// tail read so the two cannot disagree on any element.
+ElementKind handleElement(const std::string& line, ParsedSession& session,
+                          std::chrono::system_clock::time_point session_start,
+                          int* resp_id_out);
+
 } // anonymous namespace
 
 // ── parseEventXml ───────────────────────────────────────────────────────────
@@ -77,17 +105,76 @@ bool PrismaParser::parseEventXml(
     }
 
     std::string line;
-    while (std::getline(f, line)) {
+    while (std::getline(f, line)) handleElement(line, session, session_start, nullptr);
+    return true;
+}
+
+// ── parseEventTail (ingest SDD-064 §3.2) ────────────────────────────────────
+
+PrismaEventTail PrismaParser::parseEventTail(
+    const std::string& xml, std::size_t from_offset,
+    std::chrono::system_clock::time_point session_start)
+{
+    PrismaEventTail out;
+    std::size_t cur = from_offset;
+    if (cur > xml.size()) {
+        out.restarted = true;
+        cur = 0;
+    }
+    ParsedSession scratch;
+    while (cur < xml.size()) {
+        const auto open = xml.find('<', cur);
+        if (open == std::string::npos) break;
+        // A closing tag (</desc>) is never consumed: the machine may write its
+        // next element where it stands.
+        if (open + 1 < xml.size() && xml[open + 1] == '/') break;
+        const auto close = xml.find('>', open);
+        if (close == std::string::npos) break;   // still being written
+        const std::string element = xml.substr(open, close - open + 1);
+        const bool is_event = element.rfind("<RespEvent", 0) == 0 ||
+                              element.rfind("<DeviceEvent", 0) == 0;
+        // An event element is whole only once its "/>" is there.
+        if (is_event && (element.size() < 2 || element[element.size() - 2] != '/')) break;
+        int resp_id = 0;
+        const std::size_t before = scratch.events.size();
+        switch (handleElement(element, scratch, session_start, &resp_id)) {
+            case ElementKind::RespKept:
+                if (scratch.events.size() > before) out.resp_event_ids.push_back(resp_id);
+                break;
+            case ElementKind::RespUnknown:
+                out.unknown_resp_event_ids.push_back(resp_id);
+                break;
+            default:
+                break;
+        }
+        cur = close + 1;
+        // The line break after it is the element's: the cursor rests on the
+        // next element (or on where it will be written).
+        while (cur < xml.size() && std::isspace(static_cast<unsigned char>(xml[cur]))) ++cur;
+    }
+    out.consumed = cur;
+    out.events = std::move(scratch.events);
+    out.settings = std::move(scratch.settings);
+    return out;
+}
+
+namespace {
+
+ElementKind handleElement(const std::string& line, ParsedSession& session,
+                          std::chrono::system_clock::time_point session_start,
+                          int* resp_id_out)
+{
         if (line.find("<RespEvent") != std::string::npos) {
             std::string id_str = extractAttr(line, "RespEventID");
             std::string end_str = extractAttr(line, "EndTime");
             std::string dur_str = extractAttr(line, "Duration");
 
-            if (id_str.empty() || end_str.empty()) continue;
+            if (id_str.empty() || end_str.empty()) return ElementKind::Other;
 
             int resp_id = std::atoi(id_str.c_str());
-            auto event_type = mapRespEventId(resp_id);
-            if (!event_type) continue;
+            if (resp_id_out) *resp_id_out = resp_id;
+            auto event_type = PrismaParser::mapRespEventId(resp_id);
+            if (!event_type) return ElementKind::RespUnknown;
 
             // EndTime and Duration are tenths of a second from the recording
             // start, not seconds. Measured on real cards from both families
@@ -106,15 +193,19 @@ bool PrismaParser::parseEventXml(
                 std::chrono::milliseconds(static_cast<long long>(start_time_sec * 1000));
 
             SleepEvent evt(*event_type, event_ts, duration_sec);
+            // A known-but-unnamed id keeps its number: it is all we know of it.
+            if (*event_type == EventType::OTHER)
+                evt.details = "prisma RespEventID " + std::to_string(resp_id) + " (meaning open)";
             session.events.push_back(std::move(evt));
+            return ElementKind::RespKept;
 
         } else if (line.find("<DeviceEvent") != std::string::npos) {
             std::string dev_id = extractAttr(line, "DeviceEventID");
-            if (dev_id != "0") continue;
+            if (dev_id != "0") return ElementKind::Other;
 
             std::string param_str = extractAttr(line, "ParameterID");
             std::string value_str = extractAttr(line, "NewValue");
-            if (param_str.empty() || value_str.empty()) continue;
+            if (param_str.empty() || value_str.empty()) return ElementKind::Other;
 
             int param_id = std::atoi(param_str.c_str());
             int value = std::atoi(value_str.c_str());
@@ -123,7 +214,7 @@ bool PrismaParser::parseEventXml(
             auto& s = *session.settings;
 
             switch (param_id) {
-                case 1003: s.therapy_mode = mapTherapyMode(value); break;
+                case 1003: s.therapy_mode = PrismaParser::mapTherapyMode(value); break;
                 case 1083: s.humidifier_level = value; break;
                 case 1084: // auto-start (bool, not in DeviceSettings)
                     break;
@@ -137,11 +228,12 @@ bool PrismaParser::parseEventXml(
                 case 1201: s.epap = value / 100.0 * 1.0197; break;
                 default: break;
             }
+            return ElementKind::Device;
         }
-    }
-
-    return true;
+    return ElementKind::Other;
 }
+
+} // anonymous namespace
 
 } // namespace cpapdash::parser
 
