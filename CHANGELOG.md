@@ -25,6 +25,13 @@ PS, start). A CPAP or AutoSet machine or therapy has none.
   (`strModeOfTherapy`). S/T, Timed, ASV and ASVAuto have no code seen on a
   card, so they stay unnamed (SDD-064 D2).
 
+### A streamed PLD can carry an ASV's target ventilation
+
+`StreamedPLD::target_vent_lpm` writes `TgtVent.2s` (L/min, 0..30 over
+0..240, between `MinVent.2s` and `Snore.2s`), the header and place a real
+AirCurve 11 ASV card's PLD has. Empty, as on every other machine, it is left
+out and the PLD is unchanged.
+
 ## [12.4.1] - 2026-11-28
 
 Fixes. Parses of card files are unchanged.

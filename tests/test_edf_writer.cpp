@@ -403,6 +403,28 @@ TEST(EDFWriter, ThePldRangesAreTheCards) {
     }
 }
 
+// AirCurve parity: an ASV's streamed target ventilation (the _TGT stream) is
+// the card's TgtVent.2s, with the header a real AirCurve 11 ASV card carries:
+// L/min 0..30 over 0..240, between MinVent.2s and Snore.2s.
+TEST(EDFWriter, AnAsvPldCarriesTgtVentWhereTheCardDoes) {
+    auto pld = steadyPld(10);
+    pld.target_vent_lpm.assign(10, 6.5);
+    const auto sigs = rawSignals(writeResMedPLD(pld));
+    ASSERT_EQ(sigs.size(), 10u);
+    EXPECT_EQ(sigs[6].label, "MinVent.2s");
+    ASSERT_EQ(sigs[7].label, "TgtVent.2s");
+    EXPECT_EQ(sigs[7].dim, "L/min");
+    EXPECT_EQ(sigs[7].pmin, 0.0);
+    EXPECT_EQ(sigs[7].pmax, 30.0);
+    EXPECT_EQ(sigs[7].dmin, 0);
+    EXPECT_EQ(sigs[7].dmax, 240);
+    EXPECT_EQ(sigs[7].spr, 1);
+    EXPECT_NEAR(sigs[7].noOffset(0), 6.5, 0.13);
+    EXPECT_EQ(sigs[8].label, "Snore.2s");
+    // Without the stream, no TgtVent: every other machine's PLD is unchanged.
+    EXPECT_EQ(rawSignals(writeResMedPLD(steadyPld(10))).size(), 9u);
+}
+
 TEST(EDFWriter, ARespiratoryRateOf16IsReadAs16WithoutAnOffset) {
     const auto sigs = rawSignals(writeResMedPLD(steadyPld(10)));
     ASSERT_EQ(sigs[4].label, "RespRate.2s");

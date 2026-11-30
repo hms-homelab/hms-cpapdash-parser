@@ -115,6 +115,7 @@ struct StreamedPLD {
     std::vector<double> resp_rate;          // breaths per minute
     std::vector<double> tidal_volume_l;     // litres
     std::vector<double> minute_vent_lpm;    // L/min
+    std::vector<double> target_vent_lpm;    // L/min, an ASV's target (TgtVent.2s); empty: none
     std::vector<double> snore;              // the machine's index
     std::vector<double> flow_limitation;    // 0..1
 };

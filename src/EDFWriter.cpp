@@ -188,6 +188,9 @@ std::vector<uint8_t> writeResMedPLD(const StreamedPLD& pld) {
         {"RespRate.2s", "bpm", 90.0, 450, &pld.resp_rate},
         {"TidVol.2s", "L", 4.0, 200, &pld.tidal_volume_l},
         {"MinVent.2s", "L/min", 30.0, 240, &pld.minute_vent_lpm},
+        // An ASV's only (a real AirCurve 11 ASV card's header and place);
+        // left out, as every empty channel is, on any other machine.
+        {"TgtVent.2s", "L/min", 30.0, 240, &pld.target_vent_lpm},
         {"Snore.2s", "", 5.0, 250, &pld.snore},
         {"FlowLim.2s", "", 1.0, 100, &pld.flow_limitation},
     };
