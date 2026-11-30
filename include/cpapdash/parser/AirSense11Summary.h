@@ -18,6 +18,8 @@
 //                14      Leak {2: 50, 3: 70, 4: 95, 5: Max}, L/s    x 0.01
 //                15/20/21 TgtIPAP / TgtEPAP / MaskPress {2: 50, 3: 95, 4: Max}, cmH2O
 //                22/23/25 TidVol (L) / MinVent (L/min) / RespRate {2, 3, 4}
+//                26 / 27 Ti (ms, x 0.001 to the STR's s) / IERatio {2, 3, 4}:
+//                        ours, matched on a real AirCurve 11's card STR, 12 nights
 //                16      CSR, minutes                               x 0.01
 //                29..33  AmbHumidity, HumTemp, HTubeTemp, HumPow, HTubePow {2: 50}
 //                36 / 37 BlowPress / Flow {1: 5, 3: 95}
@@ -75,6 +77,8 @@ struct AirSense11Day {
     AirSense11Stats tidal_volume_l;    // [TidVol.50/95/Max] L
     AirSense11Stats minute_vent;       // [MinVent.50/95/Max] L/min
     AirSense11Stats resp_rate;         // [RespRate.50/95/Max] breaths/min
+    AirSense11Stats ti_s;              // [Ti.50/95/Max] s (field 26, sent in ms)
+    AirSense11Stats ie_ratio;          // [IERatio.50/95/Max] as the STR keeps it (field 27)
     AirSense11Stats blower_pressure;   // [BlowPress.5/95] cmH2O
     AirSense11Stats flow_lps;          // [Flow.5/95] L/s
     std::optional<double> blower_flow_lps;    // [BlowFlow.50]

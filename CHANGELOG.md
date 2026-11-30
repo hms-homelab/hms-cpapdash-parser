@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### An AirSense 11 Summary day carries its Ti and I:E ratio
+
+Summary fields 26 and 27 were skipped. They are the STR's `Ti.50/95/Max`
+(sent in milliseconds, the STR keeps seconds) and `IERatio.50/95/Max`,
+matched day for day on a real AirCurve 11's card STR over 12 nights.
+`AirSense11Day::ti_s` / `ie_ratio` hold them and `toStrDay` writes them, so
+an STR rebuilt from Bluetooth carries them instead of -1. A day without the
+fields (an AutoSet's) writes neither label.
+
 ## [12.5.0] - 2026-11-30
 
 Card parses change only for an AirCurve day whose Mode a card has shown (an

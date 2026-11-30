@@ -45,6 +45,14 @@ AirSense11Stats stats(const uint8_t* b, size_t n, bool blower) {
     return s;
 }
 
+// A set read as hundredths, rescaled to a value the machine sends in
+// thousandths (Ti, in ms, for the STR's seconds).
+AirSense11Stats thousandths(AirSense11Stats s) {
+    for (auto* m : {&s.p5, &s.p50, &s.p70, &s.p95, &s.max})
+        if (*m) **m *= 0.1;
+    return s;
+}
+
 // Leak has four members: {2: 50, 3: 70, 4: 95, 5: max}.
 AirSense11Stats leakStats(const uint8_t* b, size_t n) {
     AirSense11Stats s;
@@ -121,6 +129,10 @@ bool dayRecord(const uint8_t* b, size_t n, AirSense11Day& d) {
             case 22: d.tidal_volume_l = stats(f.bytes, f.len, false); break;
             case 23: d.minute_vent = stats(f.bytes, f.len, false); break;
             case 25: d.resp_rate = stats(f.bytes, f.len, false); break;
+            // Matched on a real AirCurve 11's card STR, 12 nights day for day:
+            // 26 is Ti.* in milliseconds (the STR keeps seconds), 27 IERatio.*.
+            case 26: d.ti_s = thousandths(stats(f.bytes, f.len, false)); break;
+            case 27: d.ie_ratio = stats(f.bytes, f.len, false); break;
             case 29: d.ambient_humidity = single(f.bytes, f.len); break;
             case 30: d.humidifier_temp = single(f.bytes, f.len); break;
             case 31: d.heated_tube_temp = single(f.bytes, f.len); break;
@@ -250,6 +262,8 @@ STRDayValues AirSense11SummaryParser::toStrDay(const AirSense11Day& day) {
     stats("TidVol", day.tidal_volume_l);
     stats("MinVent", day.minute_vent);
     stats("RespRate", day.resp_rate);
+    stats("IERatio", day.ie_ratio);
+    stats("Ti", day.ti_s);
     stats("BlowPress", day.blower_pressure);
     stats("Flow", day.flow_lps);
     opt("BlowFlow.50", day.blower_flow_lps);

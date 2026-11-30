@@ -258,3 +258,40 @@ TEST(AirSense11Summary, LooksLikeIsDecidedByTheBytes) {
     EXPECT_FALSE(AirSense11SummaryParser::looksLike(no_start.data(), no_start.size()));
     EXPECT_STREQ(AirSense11SummaryParser::kExtension, ".as11");
 }
+
+// Fields 26 and 27 are the STR's Ti.* and IERatio.* (50, 95, Max), matched
+// on a real AirCurve 11's card STR, 12 nights day for day: Ti in milliseconds
+// (the STR keeps seconds), IERatio in hundredths of the STR's percent. Before,
+// both were skipped and a Bluetooth day's STR had them -1. Made-up numbers.
+TEST(AirSense11Summary, TiAndIERatioReadAsTheStrsTiAndIERatio) {
+    Bytes rec;
+    append(rec, fieldVarint(2, kNoon));
+    append(rec, fieldVarint(3, kNoon + kDay));
+    append(rec, fieldVarint(5, 430));
+    append(rec, fieldBytes(26, message({{2, 1100}, {3, 1800}, {4, 2300}})));    // Ti ms
+    append(rec, fieldBytes(27, message({{2, 6400}, {3, 8200}, {4, 13600}})));   // IERatio
+    const Bytes spool = fieldBytes(2, rec);
+    const auto days = AirSense11SummaryParser::parse(spool.data(), spool.size());
+    ASSERT_EQ(days.size(), 1u);
+
+    std::map<std::string, double> v;
+    for (const auto& [label, value] : AirSense11SummaryParser::toStrDay(days[0]).values)
+        v[label] = value;
+    ASSERT_EQ(v.count("Ti.50"), 1u);
+    EXPECT_DOUBLE_EQ(v["Ti.50"], 1.1);
+    EXPECT_DOUBLE_EQ(v["Ti.95"], 1.8);
+    EXPECT_DOUBLE_EQ(v["Ti.Max"], 2.3);
+    ASSERT_EQ(v.count("IERatio.50"), 1u);
+    EXPECT_DOUBLE_EQ(v["IERatio.50"], 64.0);
+    EXPECT_DOUBLE_EQ(v["IERatio.95"], 82.0);
+    EXPECT_DOUBLE_EQ(v["IERatio.Max"], 136.0);
+
+    // A day without them (an AutoSet's) has neither label: never a zero.
+    const Bytes plain = dayRecord(kNoon, 412, {{kNoon + 36'000'000, 412}});
+    const auto pd = AirSense11SummaryParser::parse(plain.data(), plain.size());
+    ASSERT_EQ(pd.size(), 1u);
+    for (const auto& [label, value] : AirSense11SummaryParser::toStrDay(pd[0]).values) {
+        EXPECT_NE(label.rfind("Ti.", 0), 0u) << label;
+        EXPECT_NE(label.rfind("IERatio.", 0), 0u) << label;
+    }
+}
