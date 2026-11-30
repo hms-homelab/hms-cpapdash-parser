@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [12.7.0] - 2026-11-30
 
 ### A prisma night can be read while it is written
 
