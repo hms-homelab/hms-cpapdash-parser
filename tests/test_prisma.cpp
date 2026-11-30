@@ -95,6 +95,13 @@ TEST(PrismaParser, RespEventIdMapping) {
     EXPECT_EQ(PrismaParser::mapRespEventId(181), EventType::CSR);
     EXPECT_FALSE(PrismaParser::mapRespEventId(999).has_value());
     EXPECT_FALSE(PrismaParser::mapRespEventId(1111).has_value());
+    // ingest SDD-064 D4: seen on a SMART max, meaning open: kept, in no index.
+    for (int id : {330, 1230, 1240, 1241}) {
+        EXPECT_TRUE(PrismaParser::isKnownUnnamedRespEventId(id)) << id;
+        EXPECT_EQ(PrismaParser::mapRespEventId(id), EventType::OTHER) << id;
+    }
+    for (int id : {101, 161, 999, 1231})
+        EXPECT_FALSE(PrismaParser::isKnownUnnamedRespEventId(id)) << id;
 }
 
 // ── Therapy mode mapping ────────────────────────────────────────────────────
@@ -222,8 +229,10 @@ TEST(PrismaParser, ParseEventXmlSpacedAttributes) {
     auto now = std::chrono::system_clock::now();
     ASSERT_TRUE(PrismaParser::parseEventXml(tmp.string(), session, now));
 
-    // 4 clinical events parsed (OA, CA, hypopnea, RERA); 1230 is unmapped → skipped.
-    EXPECT_EQ(session.events.size(), 4u);
+    // 4 clinical events parsed (OA, CA, hypopnea, RERA), and 1230, a known id
+    // whose meaning is open, kept as OTHER (ingest SDD-064 D4).
+    ASSERT_EQ(session.events.size(), 5u);
+    EXPECT_EQ(session.events[4].event_type, EventType::OTHER);
     // DeviceEvent (tight form) still parsed in the same file.
     ASSERT_TRUE(session.settings.has_value());
     EXPECT_TRUE(session.settings->therapy_mode.has_value());

@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased]
+
+### A prisma night can be read while it is written
+
+A Löwenstein prisma appends whole records to the open run's
+`signal_NNN.wmedf` and complete elements to its `event_NNN.xml` as it
+records. Two new reads take a growing copy from where the last one stopped:
+
+- `PrismaParser::parseSignalTail(data, size, from_record)`: the record size
+  from the file's own header, the minutes the new records touch (aligned to
+  the recording start, so a minute read in two halves equals the whole-file
+  minute), how many of them hold all 60 records, the new records' vitals, and
+  `records`, the next cursor. A shorter file restarts from its first record.
+- `PrismaParser::parseEventTail(xml, from_offset, start)`: every RespEvent and
+  DeviceEvent completed since the offset, the raw id of each kept event, the
+  ids it does not know, and `consumed`, the next offset. An element still
+  being written waits; a closing tag is never consumed.
+
+The whole-file reads go through the same code, unchanged in what they give.
+
+### RespEventIDs 330, 1230, 1240 and 1241 are kept, in no index
+
+Seen on a SMART max (fw 3.19). Their meaning is not established, so they map
+to `EventType::OTHER` with the raw id in `details`
+(`PrismaParser::isKnownUnnamedRespEventId`) and never count toward the AHI.
+They were dropped before; a night that holds them now counts them in
+`total_events` / `other_events`.
+
 ## [12.6.0] - 2026-11-30
 
 Card parses are unchanged; a Summary day gains two percentile sets.

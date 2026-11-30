@@ -55,26 +55,8 @@ struct ChannelAliases {
     std::vector<const char*> labels;
 };
 
-} // anonymous namespace
-
-bool PrismaParser::parseSignalWmedf(const std::string& filepath, ParsedSession& session) {
-    EDFFile edf;
-    if (!edf.open(filepath)) {
-        std::cerr << "PrismaParser: cannot open WMEDF: " << filepath << std::endl;
-        return false;
-    }
-
-    session.session_start = edf.getStartTime();
-    session.data_records = edf.actual_records;
-
-    if (edf.record_duration > 0 && edf.actual_records > 0) {
-        int total_seconds = static_cast<int>(edf.actual_records * edf.record_duration);
-        session.duration_seconds = total_seconds;
-        session.session_end = *session.session_start +
-            std::chrono::seconds(total_seconds);
-    }
-
-    // Read all available signals, by exact label only (see ChannelAliases).
+// Read all available signals, by exact label only (see ChannelAliases).
+SignalData readChannels(EDFFile& edf) {
     SignalData sig;
     static const ChannelAliases kChannels[] = {
         {&SignalData::pressure,       {"Pressure"}},
@@ -102,19 +84,30 @@ bool PrismaParser::parseSignalWmedf(const std::string& filepath, ParsedSession& 
             if (idx >= 0) { edf.readSignal(idx, sig.*(ch.field)); break; }
         }
     }
+    return sig;
+}
 
+// The minutes holding records [from_record, num_records) and the vitals of
+// those records. Minutes are aligned to the recording start: the first one
+// begins at the start of the minute `from_record` falls in, so a minute read
+// across two calls is the same minute the whole-file read makes. The whole-file
+// read is from_record 0.
+void aggregateRecords(EDFFile& edf, const SignalData& sig,
+                      std::chrono::system_clock::time_point start, int from_record,
+                      std::vector<BreathingSummary>& minutes,
+                      std::vector<VitalSample>& vitals) {
     // Aggregate into per-minute BreathingSummary
     // Most signals are 1 sample/second (except Pressure at 5/s and RespFlow at 10/s)
     // Use the lowest-rate signals for minute boundaries
     int num_records = edf.actual_records;
     int num_minutes = (num_records + SAMPLES_PER_MINUTE - 1) / SAMPLES_PER_MINUTE;
 
-    for (int m = 0; m < num_minutes; ++m) {
+    for (int m = std::max(0, from_record) / SAMPLES_PER_MINUTE; m < num_minutes; ++m) {
         int rec_start = m * SAMPLES_PER_MINUTE;
         int rec_end = std::min(rec_start + SAMPLES_PER_MINUTE, num_records);
         if (rec_start >= rec_end) break;
 
-        auto ts = *session.session_start + std::chrono::seconds(rec_start);
+        auto ts = start + std::chrono::seconds(rec_start);
         BreathingSummary bs(ts);
 
         // Pressure (may be at higher sample rate - use per-record values)
@@ -207,14 +200,14 @@ bool PrismaParser::parseSignalWmedf(const std::string& filepath, ParsedSession& 
             if (n > 0) bs.mask_pressure = (sum / n) * HPA_TO_CMH2O;
         }
 
-        session.breathing_summary.push_back(std::move(bs));
+        minutes.push_back(std::move(bs));
     }
 
     // Vitals: SpO2 and HeartFrequency at 1 sample/second -> per-second VitalSamples
     if (!sig.spo2.empty() || !sig.heart_rate.empty()) {
         int n = std::max(sig.spo2.size(), sig.heart_rate.size());
-        for (int i = 0; i < n; ++i) {
-            auto ts = *session.session_start + std::chrono::seconds(i);
+        for (int i = std::max(0, from_record); i < n; ++i) {
+            auto ts = start + std::chrono::seconds(i);
             VitalSample vs(ts);
             if (i < static_cast<int>(sig.spo2.size()) && sig.spo2[i] > 0) {
                 vs.spo2 = sig.spo2[i];
@@ -223,12 +216,64 @@ bool PrismaParser::parseSignalWmedf(const std::string& filepath, ParsedSession& 
                 vs.heart_rate = static_cast<int>(sig.heart_rate[i]);
             }
             if (vs.spo2 || vs.heart_rate) {
-                session.vitals.push_back(std::move(vs));
+                vitals.push_back(std::move(vs));
             }
         }
     }
+}
 
+} // anonymous namespace
+
+bool PrismaParser::parseSignalWmedf(const std::string& filepath, ParsedSession& session) {
+    EDFFile edf;
+    if (!edf.open(filepath)) {
+        std::cerr << "PrismaParser: cannot open WMEDF: " << filepath << std::endl;
+        return false;
+    }
+
+    session.session_start = edf.getStartTime();
+    session.data_records = edf.actual_records;
+
+    if (edf.record_duration > 0 && edf.actual_records > 0) {
+        int total_seconds = static_cast<int>(edf.actual_records * edf.record_duration);
+        session.duration_seconds = total_seconds;
+        session.session_end = *session.session_start +
+            std::chrono::seconds(total_seconds);
+    }
+
+    const SignalData sig = readChannels(edf);
+    aggregateRecords(edf, sig, *session.session_start, 0, session.breathing_summary,
+                     session.vitals);
     return true;
+}
+
+// ── parseSignalTail (ingest SDD-064 §3.2) ───────────────────────────────────
+
+std::optional<PrismaSignalTail> PrismaParser::parseSignalTail(const uint8_t* data, size_t size,
+                                                              long long from_record) {
+    EDFFile edf;
+    if (!data || !edf.open(data, size) || edf.record_size_bytes <= 0) return std::nullopt;
+
+    PrismaSignalTail out;
+    out.header_bytes   = edf.header_bytes;
+    out.record_bytes   = edf.record_size_bytes;
+    out.record_seconds = edf.record_duration;
+    out.start          = edf.getStartTime();
+    out.records        = edf.actual_records;
+    if (from_record < 0) from_record = 0;
+    if (from_record > out.records) {
+        out.restarted = true;
+        from_record   = 0;
+    }
+    out.first_record = (from_record / SAMPLES_PER_MINUTE) * SAMPLES_PER_MINUTE;
+
+    const SignalData sig = readChannels(edf);
+    aggregateRecords(edf, sig, out.start, static_cast<int>(from_record), out.minutes, out.vitals);
+    for (std::size_t i = 0; i < out.minutes.size(); ++i) {
+        const long long minute_end = out.first_record + static_cast<long long>(i + 1) * SAMPLES_PER_MINUTE;
+        if (minute_end <= out.records) ++out.complete_minutes;
+    }
+    return out;
 }
 
 } // namespace cpapdash::parser
