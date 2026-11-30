@@ -1,4 +1,5 @@
 #include "cpapdash/parser/EDFParser.h"
+#include "cpapdash/parser/TherapyProfile.h"
 #include "cpapdash/parser/WallClock.h"
 #include <algorithm>
 #include <iostream>
@@ -334,6 +335,13 @@ std::vector<STRDailyRecord> EDFParser::parseSTRInternal(
             r.tgt_vent_95  = optVal(tgt_vent_95_data, rec);
             r.tgt_vent_max = optVal(tgt_vent_max_data, rec);
         }
+
+        // AirCurve parity: an AirCurve writes every therapy's profile on every
+        // day, so the pressures above are all of them. Where the day's Mode
+        // names its therapy on a card that has been seen (TherapyProfile.h),
+        // the day keeps that therapy's pressures only; any other Mode keeps
+        // what the labels gave.
+        applyTherapySettings(r, family, therapyOfStrMode(family, r.mode, r.settings), r.settings);
 
         // MaskOn/MaskOff -- the header's slots per record, values are minutes since noon
         if (!mask_on_data.empty() && !mask_off_data.empty()) {

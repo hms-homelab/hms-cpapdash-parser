@@ -37,6 +37,7 @@
 // before it (inForce).
 
 #include "cpapdash/parser/EDFWriter.h"   // STRDayValues
+#include "cpapdash/parser/TherapyProfile.h"
 
 #include <chrono>
 #include <cstddef>
@@ -70,6 +71,11 @@ public:
     // when every record is later, i.e. the history does not reach that day.
     static const AirSense11SettingsRecord* inForce(const std::vector<AirSense11SettingsRecord>& records,
                                                     std::chrono::system_clock::time_point day_end);
+
+    // The therapy the record's active profile runs (TherapyProfile.h), from its
+    // mode code: known for every therapy, while Mode is named only for the
+    // codes a card has shown.
+    static ResMedTherapy therapyOf(const AirSense11SettingsRecord& record);
 
     // The stored spool's extension, so a consumer can tell one apart on disk.
     static constexpr const char* kExtension = ".as11set";

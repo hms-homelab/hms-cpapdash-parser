@@ -140,14 +140,11 @@ const std::map<uint32_t, std::vector<Slot>>& featureSlots() {
 }
 
 // The STR's Mode code of a profile's mode, for the modes whose code was seen
-// on a card. 0: not known, and Mode is left out.
+// on a card (TherapyProfile.h: AutoSet 1, S 4, VAuto 8). 0: not known, and
+// Mode is left out.
 int strModeOf(uint32_t mode) {
-    switch (mode) {
-    case 2: return 1;   // AutoSet
-    case 4: return 4;   // Spont (S): seen on an AirCurve 11's card
-    case 7: return 8;   // VAuto
-    default: return 0;
-    }
+    const int code = strModeOfTherapy(therapyOfSpoolMode(static_cast<int>(mode)));
+    return code > 0 ? code : 0;
 }
 
 double valueOf(uint64_t raw, Unit unit) {
@@ -258,6 +255,10 @@ std::vector<AirSense11SettingsRecord> AirSense11SettingsParser::parse(const uint
         if (readRecord(f.bytes, f.len, rec)) out.push_back(std::move(rec));
     }
     return out;
+}
+
+ResMedTherapy AirSense11SettingsParser::therapyOf(const AirSense11SettingsRecord& record) {
+    return therapyOfSpoolMode(record.active_mode);
 }
 
 const AirSense11SettingsRecord* AirSense11SettingsParser::inForce(

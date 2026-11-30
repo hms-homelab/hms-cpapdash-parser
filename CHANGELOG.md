@@ -1,5 +1,30 @@
 # Changelog
 
+## [Unreleased]
+
+### An AirCurve day's pressures are its active therapy's (TherapyProfile.h)
+
+An AirCurve writes every therapy's profile on every day: its STR carries S
+and VAuto (an AirCurve 11 AirSense-platform card carries S/T, Timed, ASV and
+ASVAuto too, with values even in AutoSet), and its Bluetooth settings history
+carries every profile in every record. `bl_*` were filled from all of them,
+so an S night had VAuto's limits and a VAuto night had S's fixed IPAP/EPAP.
+
+`applyTherapySettings` fills `bl_*` and the ASV fields from the ACTIVE
+therapy's own labels: S `S.S.*`, S/T `S.ST.*`, Timed `S.T.*`, VAuto `S.VA.*`,
+ASV `S.AV.*` (EPAP, min/max PS, start), ASVAuto `S.AA.*` (EPAP range, min/max
+PS, start). A CPAP or AutoSet machine or therapy has none.
+
+- Card STR: the therapy comes from the day's Mode, read only where a card
+  has shown the code (`therapyOfStrMode`): an AirCurve 11 (S.S.* labels)
+  4 S and 8 VAuto, an AirCurve 10 (S.BL.* labels) 6 VAuto. Any other Mode
+  keeps what the labels gave, as before.
+- Bluetooth: `AirSense11SettingsParser::therapyOf` names the active
+  profile's therapy from its own mode code, for every therapy.
+- Mode itself is still written only for AutoSet 1, S 4, VAuto 8
+  (`strModeOfTherapy`). S/T, Timed, ASV and ASVAuto have no code seen on a
+  card, so they stay unnamed (SDD-064 D2).
+
 ## [12.4.1] - 2026-11-28
 
 Fixes. Parses of card files are unchanged.

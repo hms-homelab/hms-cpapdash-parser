@@ -95,8 +95,12 @@ TEST(STRFamily, BiLevelIsRecognisedFromItsSignals) {
     ASSERT_TRUE(r.bl_max_ipap.has_value()); EXPECT_NEAR(*r.bl_max_ipap, 14.0, 0.01);
     ASSERT_TRUE(r.bl_min_epap.has_value()); EXPECT_NEAR(*r.bl_min_epap, 5.0, 0.01);
     ASSERT_TRUE(r.bl_ps.has_value());       EXPECT_NEAR(*r.bl_ps, 3.0, 0.01);
-    ASSERT_TRUE(r.bl_ipap.has_value());     EXPECT_NEAR(*r.bl_ipap, 8.0, 0.01);
-    ASSERT_TRUE(r.bl_epap.has_value());     EXPECT_NEAR(*r.bl_epap, 5.0, 0.01);
+    // AirCurve parity: Mode 8 on an AirCurve 11 (S.S.* labels) is VAuto, seen
+    // on its card, so S's fixed IPAP/EPAP are not this day's pressures. They
+    // stay under their labels in `settings`.
+    EXPECT_FALSE(r.bl_ipap.has_value());
+    EXPECT_FALSE(r.bl_epap.has_value());
+    EXPECT_NEAR(r.settings.at("S.S.IPAP"), 8.0, 0.01);
 }
 
 // THE REGRESSION THAT MATTERS: 3679 of 4421 fleet nights are CPAP/APAP. A change
@@ -270,4 +274,74 @@ TEST(STRFamily, PlainCpapAndUnknownAreDistinguished) {
 
     EXPECT_EQ(rc[0].family, STRDailyRecord::Family::Cpap);
     EXPECT_EQ(ru[0].family, STRDailyRecord::Family::Unknown);
+}
+
+// ===== AirCurve parity: the day's pressures are its ACTIVE therapy's =====
+//
+// An AirCurve 11 writes the S and VAuto profiles on every day, whichever is in
+// force (the 94-signal layout of an AirCurve 11 VAuto). The day's Mode names the
+// one in force: 4 S, 8 VAuto, both seen on a real AirCurve 11's card. Reading
+// both profiles gave an S night VAuto's limits, and a VAuto night S's fixed
+// IPAP/EPAP, as if the machine ran both.
+namespace {
+const std::vector<std::string> kAirCurve11 = {
+    "Duration", "MaskEvents", "Mode", "S.VA.MaxIPAP", "S.VA.MinEPAP", "S.VA.PS",
+    "S.S.IPAP", "S.S.EPAP"};
+}
+
+TEST(STRFamily, AnAirCurve11SDayCarriesOnlyItsSPressures) {
+    auto data = buildSTR(kAirCurve11, {480, 1, 4, 14, 5, 3, 8, 5});
+    auto recs = EDFParser::parseSTRFromBuffer(data.data(), data.size(), "dev");
+    ASSERT_FALSE(recs.empty());
+    const auto& r = recs[0];
+    EXPECT_EQ(r.mode, 4);
+    ASSERT_TRUE(r.bl_ipap.has_value()); EXPECT_NEAR(*r.bl_ipap, 8.0, 0.01);
+    ASSERT_TRUE(r.bl_epap.has_value()); EXPECT_NEAR(*r.bl_epap, 5.0, 0.01);
+    EXPECT_FALSE(r.bl_max_ipap.has_value()) << "VAuto's limits are not in force in S";
+    EXPECT_FALSE(r.bl_min_epap.has_value());
+    EXPECT_FALSE(r.bl_ps.has_value());
+    // Every label is still kept as written.
+    EXPECT_NEAR(r.settings.at("S.VA.MaxIPAP"), 14.0, 0.01);
+}
+
+TEST(STRFamily, AnAirCurve11VAutoDayCarriesOnlyItsVAutoPressures) {
+    auto data = buildSTR(kAirCurve11, {480, 1, 8, 14, 5, 3, 8, 5});
+    auto recs = EDFParser::parseSTRFromBuffer(data.data(), data.size(), "dev");
+    ASSERT_FALSE(recs.empty());
+    const auto& r = recs[0];
+    EXPECT_EQ(r.mode, 8);
+    ASSERT_TRUE(r.bl_max_ipap.has_value()); EXPECT_NEAR(*r.bl_max_ipap, 14.0, 0.01);
+    ASSERT_TRUE(r.bl_min_epap.has_value()); EXPECT_NEAR(*r.bl_min_epap, 5.0, 0.01);
+    ASSERT_TRUE(r.bl_ps.has_value());       EXPECT_NEAR(*r.bl_ps, 3.0, 0.01);
+    EXPECT_FALSE(r.bl_ipap.has_value()) << "S's fixed IPAP is not in force in VAuto";
+    EXPECT_FALSE(r.bl_epap.has_value());
+}
+
+// An AirCurve 10 keeps S as S.BL.*; its VAuto is Mode 6 (hms-cpap #33's card).
+TEST(STRFamily, AnAirCurve10VAutoDayKeepsItsVAutoPressures) {
+    auto data = buildSTR(
+        {"Duration", "MaskEvents", "Mode", "S.VA.MaxIPAP", "S.VA.MinEPAP", "S.VA.PS",
+         "S.BL.IPAP", "S.BL.EPAP"},
+        {367, 1, 6, 15, 8, 3, 10, 4});
+    auto recs = EDFParser::parseSTRFromBuffer(data.data(), data.size(), "dev");
+    ASSERT_FALSE(recs.empty());
+    const auto& r = recs[0];
+    ASSERT_TRUE(r.bl_max_ipap.has_value()); EXPECT_NEAR(*r.bl_max_ipap, 15.0, 0.01);
+    ASSERT_TRUE(r.bl_min_epap.has_value()); EXPECT_NEAR(*r.bl_min_epap, 8.0, 0.01);
+    ASSERT_TRUE(r.bl_ps.has_value());       EXPECT_NEAR(*r.bl_ps, 3.0, 0.01);
+    EXPECT_FALSE(r.bl_ipap.has_value());
+}
+
+// Mode 6 is VAuto on an AirCurve 10 ONLY. On an AirCurve 11 (S.S.* labels) no
+// card has shown what 6 is, so the day keeps what its labels gave, as before.
+TEST(STRFamily, AnUnseenModeKeepsWhatTheLabelsGave) {
+    for (int mode : {5, 6, 7}) {
+        auto data = buildSTR(kAirCurve11, {480, 1, static_cast<double>(mode), 14, 5, 3, 8, 5});
+        auto recs = EDFParser::parseSTRFromBuffer(data.data(), data.size(), "dev");
+        ASSERT_FALSE(recs.empty());
+        const auto& r = recs[0];
+        EXPECT_EQ(r.mode, mode);
+        EXPECT_TRUE(r.bl_max_ipap.has_value()) << mode;
+        EXPECT_TRUE(r.bl_ipap.has_value()) << mode;
+    }
 }

@@ -27,6 +27,7 @@ add_library(cpapdash_parser STATIC
     src/FlowEvents.cpp
     src/EdfRecordCount.cpp
     src/WallClock.cpp
+    src/TherapyProfile.cpp
 )
 
 target_include_directories(cpapdash_parser PUBLIC

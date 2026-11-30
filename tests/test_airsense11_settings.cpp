@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "cpapdash/parser/AirSense11Settings.h"
+#include "cpapdash/parser/TherapyProfile.h"
 
 #include <chrono>
 #include <cstdint>
@@ -230,4 +231,142 @@ TEST(AirSense11Settings, ADayTakesTheLastChangeBeforeItEnds) {
     // A day that ended before the first record: the history does not reach it.
     EXPECT_EQ(AirSense11SettingsParser::inForce(recs, at(kT0)), nullptr);
     EXPECT_EQ(AirSense11SettingsParser::inForce({}, at(day_end)), nullptr);
+}
+
+// ===== AirCurve parity: every therapy's pressures from the active profile =====
+//
+// A record carries every profile; the day's bi-level / ASV pressures are the
+// active one's. Over Bluetooth the active profile is known by its own mode code
+// for every therapy, so S/T, Timed, ASV and ASVAuto get their pressures too,
+// while Mode stays unwritten for the ones no card has shown.
+namespace {
+
+std::map<std::string, double> labels(const AirSense11SettingsRecord& r) {
+    return {r.values.values.begin(), r.values.values.end()};
+}
+
+STRDailyRecord dayFrom(const AirSense11SettingsRecord& rec) {
+    STRDailyRecord r;
+    // What a reader that took every profile's labels would have filled.
+    r.bl_max_ipap = 20; r.bl_min_epap = 4; r.bl_ps = 4; r.bl_ipap = 12; r.bl_epap = 6;
+    applyTherapySettings(r, STRDailyRecord::Family::Unknown,
+                         AirSense11SettingsParser::therapyOf(rec), labels(rec));
+    return r;
+}
+
+// Every bi-level and ASV profile in one record, as an AirCurve 11 ST or ASV keeps them.
+const Profile kSpont{4, {{1, 4}, {2, 400}, {3, 1100}, {4, 600}}};
+const Profile kSt{5, {{1, 5}, {2, 400}, {3, 1300}, {4, 700}, {6, 1200}}};
+const Profile kTimed{6, {{1, 6}, {2, 400}, {3, 1500}, {4, 800}, {6, 1400}, {7, 1200}}};
+const Profile kAsvAuto{10, {{1, 9}, {2, 450}, {3, 1300}, {4, 550}, {5, 1200}, {6, 300}}};
+
+AirSense11SettingsRecord only(const std::vector<AirSense11SettingsRecord>& recs) {
+    EXPECT_EQ(recs.size(), 1u);
+    return recs.at(0);
+}
+
+}  // namespace
+
+TEST(AirSense11Settings, TheActiveProfileNamesTheTherapy) {
+    EXPECT_EQ(therapyOfSpoolMode(1), ResMedTherapy::Cpap);
+    EXPECT_EQ(therapyOfSpoolMode(2), ResMedTherapy::AutoSet);
+    EXPECT_EQ(therapyOfSpoolMode(4), ResMedTherapy::Spont);
+    EXPECT_EQ(therapyOfSpoolMode(5), ResMedTherapy::ST);
+    EXPECT_EQ(therapyOfSpoolMode(6), ResMedTherapy::Timed);
+    EXPECT_EQ(therapyOfSpoolMode(7), ResMedTherapy::VAuto);
+    EXPECT_EQ(therapyOfSpoolMode(8), ResMedTherapy::Asv);
+    EXPECT_EQ(therapyOfSpoolMode(9), ResMedTherapy::AsvAuto);
+    EXPECT_EQ(therapyOfSpoolMode(12), ResMedTherapy::AutoSetForHer);
+    EXPECT_EQ(therapyOfSpoolMode(10), ResMedTherapy::Unknown);   // iVAPS: no labels known
+    // The STR codes a card has shown, and only those.
+    EXPECT_EQ(strModeOfTherapy(ResMedTherapy::AutoSet), 1);
+    EXPECT_EQ(strModeOfTherapy(ResMedTherapy::Spont), 4);
+    EXPECT_EQ(strModeOfTherapy(ResMedTherapy::VAuto), 8);
+    for (auto t : {ResMedTherapy::ST, ResMedTherapy::Timed, ResMedTherapy::Asv,
+                   ResMedTherapy::AsvAuto, ResMedTherapy::Cpap, ResMedTherapy::AutoSetForHer})
+        EXPECT_EQ(strModeOfTherapy(t), -1);
+}
+
+TEST(AirSense11Settings, AnStDayCarriesItsStPressures) {
+    const Bytes spool = record(kT0, 5, {kSpont, kSt, kTimed});
+    const auto& rec = only(AirSense11SettingsParser::parse(spool.data(), spool.size()));
+    EXPECT_EQ(rec.active_mode, 5);
+    EXPECT_FALSE(valueOf(rec, "Mode").has_value()) << "no card has shown S/T's code";
+    const auto r = dayFrom(rec);
+    ASSERT_TRUE(r.bl_ipap.has_value()); EXPECT_DOUBLE_EQ(*r.bl_ipap, 13.0);
+    ASSERT_TRUE(r.bl_epap.has_value()); EXPECT_DOUBLE_EQ(*r.bl_epap, 7.0);
+    EXPECT_FALSE(r.bl_max_ipap.has_value());
+    EXPECT_FALSE(r.bl_ps.has_value());
+    EXPECT_DOUBLE_EQ(*valueOf(rec, "S.ST.RespRate"), 12.0);
+}
+
+TEST(AirSense11Settings, ATimedDayCarriesItsTimedPressures) {
+    const Bytes spool = record(kT0, 6, {kSpont, kSt, kTimed});
+    const auto& rec = only(AirSense11SettingsParser::parse(spool.data(), spool.size()));
+    EXPECT_EQ(rec.active_mode, 6);
+    const auto r = dayFrom(rec);
+    ASSERT_TRUE(r.bl_ipap.has_value()); EXPECT_DOUBLE_EQ(*r.bl_ipap, 15.0);
+    ASSERT_TRUE(r.bl_epap.has_value()); EXPECT_DOUBLE_EQ(*r.bl_epap, 8.0);
+    EXPECT_DOUBLE_EQ(*valueOf(rec, "S.T.Ti"), 1.2);
+}
+
+TEST(AirSense11Settings, AnAsvDayCarriesItsEpapAndPressureSupport) {
+    const Bytes spool = record(kT0, 7, {kAsv, kAsvAuto});
+    const auto& rec = only(AirSense11SettingsParser::parse(spool.data(), spool.size()));
+    EXPECT_EQ(rec.active_mode, 8);
+    const auto r = dayFrom(rec);
+    ASSERT_TRUE(r.bl_epap.has_value()); EXPECT_DOUBLE_EQ(*r.bl_epap, 9.0);
+    ASSERT_TRUE(r.asv_epap.has_value()); EXPECT_DOUBLE_EQ(*r.asv_epap, 9.0);
+    ASSERT_TRUE(r.asv_max_ps.has_value()); EXPECT_DOUBLE_EQ(*r.asv_max_ps, 7.0);
+    ASSERT_TRUE(r.asv_min_ps.has_value()); EXPECT_DOUBLE_EQ(*r.asv_min_ps, 2.5);
+    ASSERT_TRUE(r.asv_start_press.has_value()); EXPECT_DOUBLE_EQ(*r.asv_start_press, 4.0);
+    EXPECT_FALSE(r.bl_ipap.has_value());
+    EXPECT_FALSE(r.bl_max_ipap.has_value());
+    EXPECT_FALSE(r.asvauto_min_epap.has_value());
+}
+
+TEST(AirSense11Settings, AnAsvAutoDayCarriesItsEpapRangeAndPressureSupport) {
+    const Bytes spool = record(kT0, 10, {kAsv, kAsvAuto});
+    const auto& rec = only(AirSense11SettingsParser::parse(spool.data(), spool.size()));
+    EXPECT_EQ(rec.active_mode, 9);
+    EXPECT_FALSE(valueOf(rec, "Mode").has_value());
+    const auto r = dayFrom(rec);
+    ASSERT_TRUE(r.bl_min_epap.has_value()); EXPECT_DOUBLE_EQ(*r.bl_min_epap, 5.5);
+    ASSERT_TRUE(r.asvauto_min_epap.has_value()); EXPECT_DOUBLE_EQ(*r.asvauto_min_epap, 5.5);
+    ASSERT_TRUE(r.asvauto_max_epap.has_value()); EXPECT_DOUBLE_EQ(*r.asvauto_max_epap, 13.0);
+    ASSERT_TRUE(r.asv_max_ps.has_value()); EXPECT_DOUBLE_EQ(*r.asv_max_ps, 12.0);
+    ASSERT_TRUE(r.asv_min_ps.has_value()); EXPECT_DOUBLE_EQ(*r.asv_min_ps, 3.0);
+    ASSERT_TRUE(r.asv_start_press.has_value()); EXPECT_DOUBLE_EQ(*r.asv_start_press, 4.5);
+    EXPECT_FALSE(r.bl_epap.has_value());
+    EXPECT_FALSE(r.asv_epap.has_value());
+}
+
+// An AirSense keeps every bi-level profile's labels too; an AutoSet day has none.
+TEST(AirSense11Settings, AnAutoSetDayCarriesNoBiLevelPressures) {
+    const Bytes spool = record(kT0, 1, {kAutoSet, kVAuto, kAsv});
+    const auto& rec = only(AirSense11SettingsParser::parse(spool.data(), spool.size()));
+    const auto r = dayFrom(rec);
+    EXPECT_FALSE(r.bl_max_ipap.has_value());
+    EXPECT_FALSE(r.bl_min_epap.has_value());
+    EXPECT_FALSE(r.bl_ps.has_value());
+    EXPECT_FALSE(r.bl_ipap.has_value());
+    EXPECT_FALSE(r.bl_epap.has_value());
+    EXPECT_FALSE(r.asv_epap.has_value());
+}
+
+// The family the machine's identity names wins over an active profile: a
+// CPAP/AutoSet machine has no bi-level pressures, and a therapy no profile names
+// leaves the record as the labels filled it.
+TEST(AirSense11Settings, TheFamilyAndAnUnknownTherapyAreRespected) {
+    STRDailyRecord r;
+    r.bl_ipap = 8;
+    applyTherapySettings(r, STRDailyRecord::Family::AutoSet, ResMedTherapy::Unknown, {});
+    EXPECT_FALSE(r.bl_ipap.has_value());
+
+    STRDailyRecord b;
+    b.bl_ipap = 8; b.bl_max_ipap = 14;
+    applyTherapySettings(b, STRDailyRecord::Family::BiLevel, ResMedTherapy::Unknown,
+                         {{"S.S.IPAP", 9}});
+    EXPECT_DOUBLE_EQ(*b.bl_ipap, 8.0);
+    EXPECT_DOUBLE_EQ(*b.bl_max_ipap, 14.0);
 }
