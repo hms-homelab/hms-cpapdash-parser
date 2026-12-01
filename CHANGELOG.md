@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [12.7.1] - 2026-11-30
 
 ### RespEventIDs 231, 1008 and 1231 are kept too, in no index
 
