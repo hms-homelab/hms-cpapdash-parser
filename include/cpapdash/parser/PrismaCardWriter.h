@@ -8,8 +8,8 @@
 //     prisma SMART max writes, so OSCAR and SleepHQ can take it:
 //       config.pscfg, statistic.psstat, Upload_<serial>.pscloud at the root,
 //       <10-digit serial>/<sleep day>/<NNNN>/signal_NNN.wmedf + event_NNN.xml.
-//     It is REDUCED and says so: the WMEDF holds only what Bluetooth measured
-//     (Pressure, LeakFlowBreath, BreathFrequency; no flow), the event file holds
+//     It is REDUCED and says so: the WMEDF holds the pressure only (no flow;
+//     leak and breathing rate stay in our databases, SDD-015 §11), the event file holds
 //     the settings and the run's start and end markers (no respiratory event:
 //     Bluetooth gives no event times), and one XML comment line names it.
 //  2. A night we hold card files for is exported from those bytes, unchanged, at
@@ -130,8 +130,7 @@ public:
                                       int64_t start_machine_ms, std::string* error = nullptr);
 
     /// The SMART max's own header for one of its 12 labels, empty samples;
-    /// nullopt for a label it does not write. "BreathFrequency" is the prisma
-    /// Line's header (the SMART max has no breathing-rate channel; SDD-015 W3).
+    /// nullopt for a label it does not write.
     static std::optional<WmedfChannel> channelLayout(const std::string& label);
 
     /// The run's event file (SDD-015 §5.5): settings from `configuration`'s cfg,

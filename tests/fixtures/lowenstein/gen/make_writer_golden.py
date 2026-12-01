@@ -53,11 +53,10 @@ def right(v, w):
     return str(v)[:w].rjust(w).encode("ascii")
 
 
-# (label, transducer, unit, pmin, pmax, dmin, dmax, spr, width), SDD-015 3.2 / W3
+# (label, transducer, unit, pmin, pmax, dmin, dmax, spr, width), SDD-015 3.2 / 11:
+# pressure only (the live leak is not the card's leak; OSCAR takes no rate channel)
 CHANNELS = [
     ("Pressure", "Transducer Pressure", "hPa", "0.0", "25.5", 0, 255, 2, 1),
-    ("LeakFlowBreath", "Transducer LeakFlowBreathMean", "l/min", "0.0", "255.0", 0, 255, 1, 1),
-    ("BreathFrequency", "Transducer BreathFrequency", "bpm", "-128.000", "127.0000", -128, 127, 1, 1),
 ]
 
 
@@ -82,7 +81,7 @@ def wmedf(start, rows):
     body = bytearray()
     for p, bf, lfm in rows:
         d = round(p / 10)
-        body += bytes([d, d, lfm & 0xFF, bf & 0xFF])
+        body += bytes([d, d])
     return h + bytes(body)
 
 

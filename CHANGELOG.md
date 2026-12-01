@@ -9,8 +9,9 @@ Bluetooth is written as the card tree a SMART max writes, so OSCAR and SleepHQ
 can take it: `config.pscfg`, `statistic.psstat` and (when the bundle is shown
 equal to the card's) `Upload_<serial>.pscloud` verbatim at the root, and per run
 `<10-digit serial>/<sleep day>/9000/signal_9NN.wmedf` + `event_9NN.xml`. The
-WMEDF holds only what Bluetooth measured (Pressure, LeakFlowBreath,
-BreathFrequency; no flow), the event file the settings and the run's 1230/1231
+WMEDF holds the pressure only (no flow; the live leak is not the card's
+LeakFlowBreath and OSCAR takes no breathing-rate channel, so both stay out),
+the event file the settings and the run's 1230/1231
 markers (no respiratory event), and one comment line says it came from
 Bluetooth. Gaps up to 10 s hold the last value; a longer one starts a new run.
 Card files pass unchanged (`fromHeld`), and a prisma Line's `therapy.pdat` /

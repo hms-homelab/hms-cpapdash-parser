@@ -207,6 +207,7 @@ TEST(PrismaWriter, SmartMaxHeaderLayout) {
     EXPECT_EQ(std::string(f.begin() + 256 + 12 * 224, f.begin() + 256 + 12 * 224 + 32),
               std::string(30, ' ') + "#2");   // RespFlow's width marker
     EXPECT_FALSE(PrismaCardWriter::channelLayout("MaskLevel"));   // never invented
+    EXPECT_FALSE(PrismaCardWriter::channelLayout("BreathFrequency"));   // no SMART max label
 
     EDFFile edf;
     ASSERT_TRUE(edf.open(f.data(), f.size()));
@@ -256,13 +257,20 @@ TEST(PrismaWriter, BleNightReadsBack) {
     ASSERT_TRUE(s);
     EXPECT_EQ(s->duration_seconds.value_or(0), 300);
     EXPECT_EQ(s->breathing_summary.size(), 5u);
-    // Minute 1 holds seconds 0..59: P cycles 4.0..4.6 hPa, BF 12..16.
-    double p = 0, bf = 0;
-    for (int i = 0; i < 60; ++i) { p += (400 + 10 * (i % 7)) / 100.0; bf += 12 + i % 5; }
+    // Minute 1 holds seconds 0..59: P cycles 4.0..4.6 hPa. Pressure only
+    // (SDD-015 §11): no leak, no breathing rate in the file.
+    double p = 0;
+    for (int i = 0; i < 60; ++i) p += (400 + 10 * (i % 7)) / 100.0;
     EXPECT_NEAR(s->breathing_summary[0].avg_pressure, p / 60 * 1.0197, 1e-6);
-    ASSERT_TRUE(s->breathing_summary[0].respiratory_rate);
-    EXPECT_NEAR(*s->breathing_summary[0].respiratory_rate, bf / 60, 1e-9);
-    ASSERT_TRUE(s->breathing_summary[0].leak_rate);   // zeros are skipped by the reader
+    EXPECT_FALSE(s->breathing_summary[0].respiratory_rate);
+    EXPECT_FALSE(s->breathing_summary[0].leak_rate);
+    {
+        const auto& f = t.files.at(dir + "signal_900.wmedf");
+        EDFFile edf;
+        ASSERT_TRUE(edf.open(f.data(), f.size()));
+        ASSERT_EQ(edf.num_signals, 1);
+        EXPECT_EQ(edf.signals[0].label, "Pressure");
+    }
     // No respiratory event: only the run's two markers, both outside every index.
     ASSERT_EQ(s->events.size(), 2u);
     for (const auto& e : s->events) EXPECT_EQ(e.event_type, EventType::OTHER);

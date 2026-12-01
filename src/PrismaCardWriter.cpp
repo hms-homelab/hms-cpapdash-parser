@@ -166,7 +166,7 @@ std::string PrismaCardWriter::shortSerial(const std::string& serial) {
 
 std::optional<WmedfChannel> PrismaCardWriter::channelLayout(const std::string& label) {
     // The SMART max's 12 channels exactly as its card carries them (SDD-015
-    // §3.2), plus the prisma Line's BreathFrequency (W3).
+    // §3.2). A Bluetooth night writes only Pressure from it (SDD-015 §11).
     struct Row { const char *label, *transducer, *unit, *pmin, *pmax; int dmin, dmax, spr, width; };
     static const Row rows[] = {
         {"RespFlow", "Transducer RespFlow", "l/min", "-32768.0", "32767.0", -32768, 32767, 5, 2},
@@ -181,7 +181,6 @@ std::optional<WmedfChannel> PrismaCardWriter::channelLayout(const std::string& l
         {"IPAP", "Transducer IPAPPressure", "hPa", "0.0", "25.5", 0, 255, 1, 1},
         {"EPAP", "Transducer EPAPPressure", "hPa", "0.0", "25.5", 0, 255, 1, 1},
         {"rMVFluctuation", "Transducer rMVFluctuation", "", "0.0", "16.0", 0, 160, 1, 1},
-        {"BreathFrequency", "Transducer BreathFrequency", "bpm", "-128.000", "127.0000", -128, 127, 1, 1},
     };
     for (const auto& r : rows) {
         if (label != r.label) continue;
@@ -438,22 +437,19 @@ PrismaTree PrismaCardWriter::smartFromBle(const PrismaBleNight& night,
     int run_no = options.first_run;
     for (const auto& p : pieces) {
         const int records = static_cast<int>(p.slots.size());
+        // Pressure only (SDD-015 §11): the live line's LFM is not the card's
+        // LeakFlowBreath (the card read 0 every second the live line read 1-2),
+        // and OSCAR's prisma import takes no breathing-rate channel under any
+        // label tried. Leak and rate stay in CpapDash and hms-cpap only.
         auto pressure = *channelLayout("Pressure");
-        auto leak = *channelLayout("LeakFlowBreath");
-        auto rate = *channelLayout("BreathFrequency");
-        // Hold the last value a field had; a field never sent in the piece is 0.
-        int hp = 0, hl = 0, hb = 0;
+        int hp = 0;   // hold the last value; never sent in the piece = 0
         for (const auto* s : p.slots) {
             if (s->p) hp = static_cast<int>(std::lround(*s->p / 10.0));   // hPa x 100 -> 0.1 hPa
-            if (s->lfm) hl = *s->lfm;
-            if (s->bf) hb = *s->bf;
             pressure.samples.push_back(hp);
             pressure.samples.push_back(hp);
-            leak.samples.push_back(hl);
-            rate.samples.push_back(hb);
         }
         std::string why;
-        auto sig = wmedf({pressure, leak, rate}, p.start_s * 1000, &why);
+        auto sig = wmedf({pressure}, p.start_s * 1000, &why);
         if (sig.empty()) { tree.error = why; tree.files.clear(); return tree; }
         // 1231 at the run's end in tenths: the heard stop when it falls inside the
         // recording's last second, else the record count (§3.3).
