@@ -24,6 +24,9 @@ std::optional<EventType> PrismaParser::mapRespEventId(int id) {
         case 151: return EventType::FLOW_LIMITATION;
         case 161: return EventType::LARGE_LEAK;
         case 181: return EventType::CSR;
+        // Named, still in no index: therapy start and stop (respEventName).
+        case 1230: case 1240:
+                  return EventType::OTHER;
         default:  break;
     }
     // Seen, meaning open (ingest SDD-064 D4): kept, in no index.
@@ -38,12 +41,25 @@ std::optional<EventType> PrismaParser::mapRespEventId(int id) {
 // and none may count toward an index: an apnea or hypopnea guessed from a
 // number is worse than a missing one. Named later from a real night beside the
 // maker's own view of it.
+//
+// hms-cpap SDD-085 amendment A (2026-12-01): 1230 and 1240 are NAMED now.
+// On one night the card's 1230 sat ~19 s from the machine's own Bluetooth
+// "therapy" (start) and 1240 ~16 s from its "idle" (stop), the card clock
+// being that far ahead. They stay EventType::OTHER, outside every index.
 bool PrismaParser::isKnownUnnamedRespEventId(int id) {
     switch (id) {
-        case 231: case 330: case 1008: case 1230: case 1231: case 1240: case 1241:
+        case 231: case 330: case 1008: case 1231: case 1241:
             return true;
         default:
             return false;
+    }
+}
+
+const char* PrismaParser::respEventName(int id) {
+    switch (id) {
+        case 1230: return "therapy start";
+        case 1240: return "therapy stop";
+        default:   return nullptr;
     }
 }
 
@@ -195,8 +211,11 @@ ElementKind handleElement(const std::string& line, ParsedSession& session,
 
             SleepEvent evt(*event_type, event_ts, duration_sec);
             // A known-but-unnamed id keeps its number: it is all we know of it.
-            if (*event_type == EventType::OTHER)
-                evt.details = "prisma RespEventID " + std::to_string(resp_id) + " (meaning open)";
+            if (*event_type == EventType::OTHER) {
+                const char* name = PrismaParser::respEventName(resp_id);
+                evt.details = "prisma RespEventID " + std::to_string(resp_id) +
+                              (name ? std::string(" (") + name + ")" : std::string(" (meaning open)"));
+            }
             session.events.push_back(std::move(evt));
             return ElementKind::RespKept;
 

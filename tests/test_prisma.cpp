@@ -96,12 +96,18 @@ TEST(PrismaParser, RespEventIdMapping) {
     EXPECT_FALSE(PrismaParser::mapRespEventId(999).has_value());
     EXPECT_FALSE(PrismaParser::mapRespEventId(1111).has_value());
     // ingest SDD-064 D4: seen on a SMART max, meaning open: kept, in no index.
-    for (int id : {231, 330, 1008, 1230, 1231, 1240, 1241}) {
+    for (int id : {231, 330, 1008, 1231, 1241}) {
         EXPECT_TRUE(PrismaParser::isKnownUnnamedRespEventId(id)) << id;
         EXPECT_EQ(PrismaParser::mapRespEventId(id), EventType::OTHER) << id;
+        EXPECT_EQ(PrismaParser::respEventName(id), nullptr) << id;
     }
-    for (int id : {101, 161, 999, 1232})
+    for (int id : {101, 161, 999, 1232, 1230, 1240})
         EXPECT_FALSE(PrismaParser::isKnownUnnamedRespEventId(id)) << id;
+    // hms-cpap SDD-085 amendment A: named therapy start / stop, still no index.
+    EXPECT_EQ(PrismaParser::mapRespEventId(1230), EventType::OTHER);
+    EXPECT_EQ(PrismaParser::mapRespEventId(1240), EventType::OTHER);
+    EXPECT_STREQ(PrismaParser::respEventName(1230), "therapy start");
+    EXPECT_STREQ(PrismaParser::respEventName(1240), "therapy stop");
 }
 
 // ── Therapy mode mapping ────────────────────────────────────────────────────
@@ -233,6 +239,7 @@ TEST(PrismaParser, ParseEventXmlSpacedAttributes) {
     // whose meaning is open, kept as OTHER (ingest SDD-064 D4).
     ASSERT_EQ(session.events.size(), 5u);
     EXPECT_EQ(session.events[4].event_type, EventType::OTHER);
+    EXPECT_EQ(session.events[4].details, "prisma RespEventID 1230 (therapy start)");
     // DeviceEvent (tight form) still parsed in the same file.
     ASSERT_TRUE(session.settings.has_value());
     EXPECT_TRUE(session.settings->therapy_mode.has_value());
