@@ -5,9 +5,7 @@
 ### prisma files are written as the machine writes them (SDD-015)
 
 `PrismaCardWriter` (Lowenstein option): a prisma night read only over
-Bluetooth is written as the card tree a SMART max writes, so OSCAR and SleepHQ
-can take it: `config.pscfg`, `statistic.psstat` and (when the bundle is shown
-equal to the card's) `Upload_<serial>.pscloud` verbatim at the root, and per run
+Bluetooth is written as the card tree a SMART max writes, so OSCAR can take it: `config.pscfg` and `statistic.psstat` verbatim at the root, and per run
 `<10-digit serial>/<sleep day>/9000/signal_9NN.wmedf` + `event_9NN.xml`. The
 WMEDF holds the pressure only (no flow; the live leak is not the card's
 LeakFlowBreath and OSCAR takes no breathing-rate channel, so both stay out),

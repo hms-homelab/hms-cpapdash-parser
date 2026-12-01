@@ -390,10 +390,6 @@ PrismaTree PrismaCardWriter::smartFromBle(const PrismaBleNight& night,
     tree.files["config.pscfg"] = bytesOf(night.configuration);
     if (!night.statistics.empty()) tree.files["statistic.psstat"] = bytesOf(night.statistics);
     else tree.warnings.push_back("no statistics: statistic.psstat not written");
-    if (!night.bundle.empty() && night.bundle_matches_card)
-        tree.files["Upload_" + shortSerial(night.serial) + ".pscloud"] = bytesOf(night.bundle);
-    else if (!night.bundle.empty())
-        tree.warnings.push_back("bundle not shown equal to the card's: .pscloud not written (W5)");
 
     // Split each run at gaps longer than max_gap_seconds (W9); a shorter gap,
     // and the cloud's odd seconds (W11), hold the last value.
@@ -496,7 +492,6 @@ PrismaTree PrismaCardWriter::fromHeld(const std::vector<PrismaHeldFile>& held,
         };
         add("config.pscfg", ble->configuration, true);
         add("statistic.psstat", ble->statistics, true);
-        add("Upload_" + shortSerial(ble->serial) + ".pscloud", ble->bundle, ble->bundle_matches_card);
     }
     return tree;
 }

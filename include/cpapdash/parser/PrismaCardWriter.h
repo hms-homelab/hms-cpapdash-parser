@@ -5,8 +5,9 @@
 // Three jobs, one place, so CpapDash and hms-cpap cannot drift apart:
 //
 //  1. A night read only over Bluetooth (no card) is written as the card tree a
-//     prisma SMART max writes, so OSCAR and SleepHQ can take it:
-//       config.pscfg, statistic.psstat, Upload_<serial>.pscloud at the root,
+//     prisma SMART max writes, so OSCAR can take it (SleepHQ refuses a
+//     Bluetooth night; it is not sent there, SDD-015 §12):
+//       config.pscfg and statistic.psstat at the root,
 //       <10-digit serial>/<sleep day>/<NNNN>/signal_NNN.wmedf + event_NNN.xml.
 //     It is REDUCED and says so: the WMEDF holds the pressure only (no flow;
 //     leak and breathing rate stay in our databases, SDD-015 §11), the event file holds
@@ -66,10 +67,9 @@ struct PrismaBleNight {
     std::vector<PrismaBleRun> runs;
     std::string configuration;   ///< the exact JSON string received (bundle's, else configuration_set)
     std::string statistics;      ///< the exact statistics JSON string from the bundle; may be empty
-    std::string bundle;          ///< the sd2cloud text, NUL padding removed; may be empty
-    /// W5: the bundle was shown byte-identical to the card's own .pscloud. Only
-    /// then is Upload_<serial>.pscloud written.
-    bool bundle_matches_card = false;
+    // No Upload_<serial>.pscloud is ever written for a Bluetooth night: OSCAR
+    // reads the machine from config.pscfg alone and nothing else needs it
+    // (SDD-015 §12, W5 dropped). A held one still passes through fromHeld.
 };
 
 struct PrismaWriteOptions {
@@ -103,8 +103,8 @@ public:
                                    const PrismaWriteOptions& options = {});
 
     /// A night from the machine's own files, unchanged at their card paths, plus
-    /// any SMART max root file it lacks taken from `ble` (when given). The held
-    /// copy always wins (SDD-015 §5.2).
+    /// config.pscfg / statistic.psstat when it lacks them, taken from `ble` (when
+    /// given). The held copy always wins (SDD-015 §5.2).
     static PrismaTree fromHeld(const std::vector<PrismaHeldFile>& held,
                                const PrismaBleNight* ble = nullptr);
 
@@ -165,7 +165,7 @@ public:
     /// The serial folder: digits only, left-padded with zeros to 10.
     static std::string serialFolder(const std::string& serial);
 
-    /// The digits of `serial` without leading zeros (Upload_<serial>.pscloud).
+    /// The digits of `serial` without leading zeros.
     static std::string shortSerial(const std::string& serial);
 
     static uint32_t crc32(const uint8_t* data, size_t len);

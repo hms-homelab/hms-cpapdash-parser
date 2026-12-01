@@ -56,9 +56,6 @@ const char* kStatistics =
     "{\"version\":\"1.2.4\",\"date\":\"1894622400\",\"hash\":\"1894680000\",\"dev\": {\"sn\":\"0xbc614e\"},"
     "\"use\": {\"1\":6,\"2\":0,\"3\":6,\"4\":7,\"31\":1894680000},\"days\": [{\"day\": {\"5\":1894662605,\"6\":6,"
     "\"17\":0,\"18\":0}}],\"crc\": \"0x00000000\"}";
-const char* kBundle =
-    "{\"configuration\": \"<synthetic>\", \"statistics\": \"<synthetic>\", "
-    "\"signature\": \"c3ludGhldGlj\", \"certificate\": \"synthetic\"}";
 
 constexpr int64_t kRun1 = 1894662605LL * 1000;   // 2030-01-14 23:10:05, machine wall clock
 constexpr int64_t kRun2 = 1894675200LL * 1000;   // 2030-01-15 02:40:00
@@ -78,8 +75,6 @@ PrismaBleNight syntheticNight() {
     n.serial = "12345678";
     n.configuration = kConfiguration;
     n.statistics = kStatistics;
-    n.bundle = kBundle;
-    n.bundle_matches_card = true;
     PrismaBleRun r1;
     r1.start_machine_ms = kRun1;
     r1.end_machine_ms = kRun1 + 300400;
@@ -300,17 +295,14 @@ TEST(PrismaWriter, BleGapOfTenHoldsElevenSplits) {
     EXPECT_EQ(parsePair(t, dir, "901")->duration_seconds.value_or(0), 2);
 }
 
-TEST(PrismaWriter, PscloudOnlyWhenTheBundleMatchesTheCard) {
-    PrismaBleNight n = syntheticNight();
-    n.bundle_matches_card = false;
-    auto t = PrismaCardWriter::smartFromBle(n);
+TEST(PrismaWriter, RootFilesVerbatimAndNoPscloud) {
+    // SDD-015 §12: OSCAR reads the machine from config.pscfg alone; a Bluetooth
+    // night never gets an Upload_<serial>.pscloud.
+    auto t = PrismaCardWriter::smartFromBle(syntheticNight());
     ASSERT_TRUE(t.ok());
     EXPECT_FALSE(t.files.count("Upload_12345678.pscloud"));
     EXPECT_EQ(str(t.files.at("config.pscfg")), kConfiguration);   // verbatim
     EXPECT_EQ(str(t.files.at("statistic.psstat")), kStatistics);
-    bool warned = false;
-    for (const auto& w : t.warnings) warned |= w.find("W5") != std::string::npos;
-    EXPECT_TRUE(warned);
 }
 
 TEST(PrismaWriter, BleNightRefusesWithoutSerialOrConfiguration) {
@@ -321,10 +313,10 @@ TEST(PrismaWriter, BleNightRefusesWithoutSerialOrConfiguration) {
     n.configuration = "";
     EXPECT_FALSE(PrismaCardWriter::smartFromBle(n).ok());
     n = syntheticNight();
-    n.runs.clear();   // a night with only the bundle: root files, no run
+    n.runs.clear();   // a night with only the root files, no run
     auto t = PrismaCardWriter::smartFromBle(n);
     ASSERT_TRUE(t.ok());
-    EXPECT_EQ(t.files.size(), 3u);
+    EXPECT_EQ(t.files.size(), 2u);
 }
 
 TEST(PrismaWriter, WrittenTreeOnDiskParses) {
@@ -364,8 +356,8 @@ TEST(PrismaWriter, HeldFilesPassUnchangedAndOnlyMissingRootsAreAdded) {
     EXPECT_TRUE(t.files.at(dir + "trendCurves.tc") == held[2].bytes);  // copied, never written
     EXPECT_EQ(str(t.files.at("statistic.psstat")), "held");            // the held copy wins
     EXPECT_EQ(str(t.files.at("config.pscfg")), kConfiguration);        // missing: from Bluetooth
-    EXPECT_TRUE(t.files.count("Upload_12345678.pscloud"));
-    EXPECT_EQ(t.files.size(), 6u);
+    EXPECT_FALSE(t.files.count("Upload_12345678.pscloud"));
+    EXPECT_EQ(t.files.size(), 5u);
 }
 
 TEST(PrismaWriter, LineContainersRoundTrip) {

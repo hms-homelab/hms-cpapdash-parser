@@ -33,8 +33,6 @@ STATISTICS = (
     '"use": {"1":6,"2":0,"3":6,"4":7,"31":1894680000},"days": [{"day": {"5":1894662605,"6":6,'
     '"17":0,"18":0}}],"crc": "0x00000000"}'
 )
-BUNDLE = ('{"configuration": "<synthetic>", "statistics": "<synthetic>", '
-          '"signature": "c3ludGhldGlj", "certificate": "synthetic"}')
 
 RUN1_START = calendar.timegm((2030, 1, 14, 23, 10, 5))   # machine wall clock as epoch
 RUN2_START = calendar.timegm((2030, 1, 15, 2, 40, 0))
@@ -133,7 +131,6 @@ def main():
     files[base + "event_902.xml"] = event(RUN2_START + 254, len(rows) * 10)
     files["config.pscfg"] = CONFIGURATION.encode()
     files["statistic.psstat"] = STATISTICS.encode()
-    files["Upload_%s.pscloud" % SERIAL] = BUNDLE.encode()
     for rel, data in files.items():
         p = os.path.join(OUT, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
