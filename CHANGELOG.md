@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [12.8.0] - 2026-12-01
 
 ### prisma files are written as the machine writes them (SDD-015)
 
