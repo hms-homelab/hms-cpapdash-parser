@@ -52,6 +52,11 @@ bool PrismaParser::isKnownUnnamedRespEventId(int id) {
     switch (id) {
         case 231: case 330: case 1008: case 1240: case 1241:
             return true;
+        // SDD-015 W16: seen on night 20261130 of a SMART max (fw 3.19), meaning
+        // open. Dropped until then; kept now, in no index, like the rest.
+        case 1: case 2: case 3: case 1007: case 1101: case 1111: case 1118:
+        case 1126: case 1129:
+            return true;
         default:
             return false;
     }

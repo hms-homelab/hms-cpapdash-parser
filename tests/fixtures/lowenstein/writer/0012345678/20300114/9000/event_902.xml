@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- started 1894632254 -->
+<!-- written from Bluetooth: no flow, no timed events -->
+<desc>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="6" NewValue="2"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="9" NewValue="400"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="10" NewValue="2000"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="11" NewValue="400"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="12" NewValue="400"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="13" NewValue="0"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="16" NewValue="3"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="17" NewValue="1"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="18" NewValue="0"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="19" NewValue="0"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="13" NewValue="0"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="14" NewValue="0"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="15" NewValue="1"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="21" NewValue="15"/>
+<DeviceEvent  DeviceEventID="0" Time="0" ParameterID="38" NewValue="1300"/>
+<RespEvent RespEventID = "1230" EndTime = "1" Duration = "10" Pressure = "0" Strength = "0"/>
+<RespEvent RespEventID = "1231" EndTime = "590" Duration = "10" Pressure = "0" Strength = "1"/>
+</desc>

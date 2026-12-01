@@ -119,7 +119,8 @@ public:
     static std::optional<EventType> mapRespEventId(int id);
 
     /// RespEventIDs seen on a real SMART max card whose meaning is not
-    /// established (ingest SDD-064 D4): 231, 330, 1008, 1240, 1241. They are kept
+    /// established (ingest SDD-064 D4): 231, 330, 1008, 1240, 1241, and (SDD-015
+    /// W16) 1, 2, 3, 1007, 1101, 1111, 1118, 1126, 1129. They are kept
     /// as EventType::OTHER with the raw id in `details`, out of every index.
     static bool isKnownUnnamedRespEventId(int id);
 

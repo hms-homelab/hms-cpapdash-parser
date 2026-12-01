@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased]
+
+### prisma files are written as the machine writes them (SDD-015)
+
+`PrismaCardWriter` (Lowenstein option): a prisma night read only over
+Bluetooth is written as the card tree a SMART max writes, so OSCAR and SleepHQ
+can take it: `config.pscfg`, `statistic.psstat` and (when the bundle is shown
+equal to the card's) `Upload_<serial>.pscloud` verbatim at the root, and per run
+`<10-digit serial>/<sleep day>/9000/signal_9NN.wmedf` + `event_9NN.xml`. The
+WMEDF holds only what Bluetooth measured (Pressure, LeakFlowBreath,
+BreathFrequency; no flow), the event file the settings and the run's 1230/1231
+markers (no respiratory event), and one comment line says it came from
+Bluetooth. Gaps up to 10 s hold the last value; a longer one starts a new run.
+Card files pass unchanged (`fromHeld`), and a prisma Line's `therapy.pdat` /
+`config.pcfg` are built in one place (`lineContainers`, STORE ZIP). Every tree
+is read back by `PrismaParser` in the tests; golden files come from an
+independent generator (`tests/fixtures/lowenstein/gen/make_writer_golden.py`).
+
+### RespEventID 1231 is therapy end, not 1240
+
+Every run of a SMART max night opens 1230+1240+1241 and closes 1231+1240+1241.
+1230 is named therapy start and 1231 therapy end; 1240 and 1241 stay unnamed.
+All stay `EventType::OTHER`, outside every index.
+
+### RespEventIDs 1, 2, 3, 1007, 1101, 1111, 1118, 1126, 1129 are kept, in no index
+
+Seen on a SMART max night (SDD-015 W16); dropped as unknown until now.
+
 ## [12.7.1] - 2026-11-30
 
 ### RespEventIDs 231, 1008 and 1231 are kept too, in no index

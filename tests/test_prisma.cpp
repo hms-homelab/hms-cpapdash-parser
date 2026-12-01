@@ -94,9 +94,10 @@ TEST(PrismaParser, RespEventIdMapping) {
     EXPECT_EQ(PrismaParser::mapRespEventId(161), EventType::LARGE_LEAK);
     EXPECT_EQ(PrismaParser::mapRespEventId(181), EventType::CSR);
     EXPECT_FALSE(PrismaParser::mapRespEventId(999).has_value());
-    EXPECT_FALSE(PrismaParser::mapRespEventId(1111).has_value());
-    // ingest SDD-064 D4: seen on a SMART max, meaning open: kept, in no index.
-    for (int id : {231, 330, 1008, 1240, 1241}) {
+    EXPECT_FALSE(PrismaParser::mapRespEventId(4242).has_value());
+    // ingest SDD-064 D4 and SDD-015 W16: seen on a SMART max, meaning open:
+    // kept, in no index.
+    for (int id : {231, 330, 1008, 1240, 1241, 1, 2, 3, 1007, 1101, 1111, 1118, 1126, 1129}) {
         EXPECT_TRUE(PrismaParser::isKnownUnnamedRespEventId(id)) << id;
         EXPECT_EQ(PrismaParser::mapRespEventId(id), EventType::OTHER) << id;
         EXPECT_EQ(PrismaParser::respEventName(id), nullptr) << id;

@@ -56,6 +56,7 @@ if(CPAPDASH_PARSER_WITH_LOWENSTEIN)
         src/PrismaParser.cpp
         src/PrismaParser_Events.cpp
         src/PrismaParser_Signals.cpp
+        src/PrismaCardWriter.cpp
     )
     target_compile_definitions(cpapdash_parser PUBLIC CPAPDASH_WITH_LOWENSTEIN=1)
 endif()
@@ -156,6 +157,7 @@ if(CPAPDASH_PARSER_BUILD_TESTS AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURC
         list(APPEND TEST_SOURCES tests/test_prisma.cpp)
         list(APPEND TEST_SOURCES tests/test_prisma_channels.cpp)
         list(APPEND TEST_SOURCES tests/test_prisma_live.cpp)
+        list(APPEND TEST_SOURCES tests/test_prisma_writer.cpp)
     endif()
     if(CPAPDASH_PARSER_WITH_SEFAM)
         list(APPEND TEST_SOURCES tests/test_sefam_ini.cpp)
