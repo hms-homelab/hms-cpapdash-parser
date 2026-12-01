@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### RespEventIDs 231, 1008 and 1231 are kept too, in no index
+
+The same SMART max run also wrote 231 (once, across most of the run), 1008
+(once) and 1231 (with 1240 and 1241 again at the run's end). They were
+dropped as unknown; like 330, 1230, 1240 and 1241 they now map to
+`EventType::OTHER` with the raw id in `details`, out of every index.
+
 ## [12.7.0] - 2026-11-30
 
 ### A prisma night can be read while it is written

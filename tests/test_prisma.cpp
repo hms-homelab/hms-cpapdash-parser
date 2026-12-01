@@ -96,11 +96,11 @@ TEST(PrismaParser, RespEventIdMapping) {
     EXPECT_FALSE(PrismaParser::mapRespEventId(999).has_value());
     EXPECT_FALSE(PrismaParser::mapRespEventId(1111).has_value());
     // ingest SDD-064 D4: seen on a SMART max, meaning open: kept, in no index.
-    for (int id : {330, 1230, 1240, 1241}) {
+    for (int id : {231, 330, 1008, 1230, 1231, 1240, 1241}) {
         EXPECT_TRUE(PrismaParser::isKnownUnnamedRespEventId(id)) << id;
         EXPECT_EQ(PrismaParser::mapRespEventId(id), EventType::OTHER) << id;
     }
-    for (int id : {101, 161, 999, 1231})
+    for (int id : {101, 161, 999, 1232})
         EXPECT_FALSE(PrismaParser::isKnownUnnamedRespEventId(id)) << id;
 }
 

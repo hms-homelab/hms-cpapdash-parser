@@ -33,13 +33,14 @@ std::optional<EventType> PrismaParser::mapRespEventId(int id) {
 
 // ingest SDD-064 §1: a SMART max (fw 3.19) wrote these on the bench, 2026-11-30.
 // 330 twice inside a short run; 1230, 1240 and 1241 together at the run's
-// start (EndTime 1). What each one means is not established, so none is named
+// start (EndTime 1); 231 once across most of the run, 1008 once, and 1231 with
+// 1240 and 1241 again at its end. What each one means is not established, so none is named
 // and none may count toward an index: an apnea or hypopnea guessed from a
 // number is worse than a missing one. Named later from a real night beside the
 // maker's own view of it.
 bool PrismaParser::isKnownUnnamedRespEventId(int id) {
     switch (id) {
-        case 330: case 1230: case 1240: case 1241:
+        case 231: case 330: case 1008: case 1230: case 1231: case 1240: case 1241:
             return true;
         default:
             return false;
