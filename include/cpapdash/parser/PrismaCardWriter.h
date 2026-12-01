@@ -2,7 +2,7 @@
 //
 // Löwenstein prisma files written as the machine writes them (SDD-015).
 //
-// Three jobs, one place, so CpapDash and hms-cpap cannot drift apart:
+// Two jobs, one place, so CpapDash and hms-cpap cannot drift apart:
 //
 //  1. A night read only over Bluetooth (no card) is written as the card tree a
 //     prisma SMART max writes, so OSCAR can take it (SleepHQ refuses a
@@ -15,8 +15,8 @@
 //     Bluetooth gives no event times), and one XML comment line names it.
 //  2. A night we hold card files for is exported from those bytes, unchanged, at
 //     the path the machine wrote. Only what is missing is added.
-//  3. A prisma Line's containers: therapy.pdat and config.pcfg are plain ZIPs of
-//     the machine's mnt/flash/ tree.
+//  (The prisma Line's therapy.pdat / config.pcfg packing stays with each
+//  service until a SleepHQ test of SDD-015 W14, Albin 2026-12-01.)
 //
 // Nothing here opens a socket, a database or a clock: callers hand in data and
 // get back paths and bytes. Every tree is checked by reading it back with
@@ -107,19 +107,6 @@ public:
     /// given). The held copy always wins (SDD-015 §5.2).
     static PrismaTree fromHeld(const std::vector<PrismaHeldFile>& held,
                                const PrismaBleNight* ble = nullptr);
-
-    /// A prisma Line's containers from its held files (SDD-015 §5.7, W14).
-    /// `held` are the files of the mnt/flash/ tree; a held file whose card_path
-    /// does not start with mnt/flash/ is placed by `linePath` from its name and
-    /// `date`. Gives "therapy.pdat" and, when it can, "config.pcfg" (the held
-    /// one, else built from the conf tree, with a warning).
-    static PrismaTree lineContainers(const std::vector<PrismaHeldFile>& held,
-                                     const std::string& date,
-                                     const std::optional<std::vector<uint8_t>>& held_pcfg = {});
-
-    /// Where a Line file sits inside its container, from its name and night;
-    /// "" when it cannot be placed.
-    static std::string linePath(const std::string& filename, const std::string& date);
 
     // ── single files ──────────────────────────────────────────────────────────
 

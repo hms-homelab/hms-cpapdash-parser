@@ -360,62 +360,6 @@ TEST(PrismaWriter, HeldFilesPassUnchangedAndOnlyMissingRootsAreAdded) {
     EXPECT_EQ(t.files.size(), 5u);
 }
 
-TEST(PrismaWriter, LineContainersRoundTrip) {
-    // A synthetic Line night: the parser's own fixture files under their names.
-    const auto ble = PrismaCardWriter::smartFromBle(syntheticNight());
-    const auto& sig = ble.files.at("0012345678/20300114/9000/signal_900.wmedf");
-    const auto& ev = ble.files.at("0012345678/20300114/9000/event_900.xml");
-    std::vector<PrismaHeldFile> held = {
-        {"signal_000900.wmedf", sig},
-        {"mnt/flash/data/therapy/events/20300114/event_000900.xml", ev},
-        {"device.xml", {'<', 'D', '/', '>'}},
-        {"README.txt", {'x'}},
-    };
-    auto t = PrismaCardWriter::lineContainers(held, "20300114");
-    ASSERT_TRUE(t.ok()) << t.error;
-    std::string why;
-    auto pdat = unzipStore(t.files.at("therapy.pdat"), &why);
-    ASSERT_FALSE(pdat.empty()) << why;
-    EXPECT_TRUE(pdat.at("mnt/flash/data/therapy/signals/20300114/signal_000900.wmedf") == sig);
-    EXPECT_TRUE(pdat.at("mnt/flash/data/therapy/events/20300114/event_000900.xml") == ev);
-    EXPECT_TRUE(pdat.count("mnt/flash/conf/device.xml"));
-    EXPECT_EQ(pdat.size(), 3u);   // README.txt has no place in it
-    auto pcfg = unzipStore(t.files.at("config.pcfg"), &why);
-    ASSERT_EQ(pcfg.size(), 1u) << why;
-    EXPECT_TRUE(pcfg.count("mnt/flash/conf/device.xml"));
-    int w = 0;
-    for (const auto& s : t.warnings)
-        w += (s.find("therapy_hash") != std::string::npos) + (s.find("config.pcfg built") != std::string::npos);
-    EXPECT_EQ(w, 2);
-
-    // A held config.pcfg and therapy_hash.txt are carried, never rebuilt.
-    held.push_back({"therapy_hash.txt", {'h'}});
-    t = PrismaCardWriter::lineContainers(held, "20300114", std::vector<uint8_t>{'P', 'K'});
-    EXPECT_EQ(str(t.files.at("config.pcfg")), "PK");
-    pdat = unzipStore(t.files.at("therapy.pdat"), &why);
-    EXPECT_EQ(str(pdat.at("mnt/flash/data/therapy/therapy_hash.txt")), "h");
-
-    // The night read back out of the container.
-    const auto& s_in = pdat.at("mnt/flash/data/therapy/signals/20300114/signal_000900.wmedf");
-    std::map<std::string, std::pair<const uint8_t*, size_t>> bufs = {
-        {"signal_000900.wmedf", {s_in.data(), s_in.size()}}};
-    PrismaParser p;
-    auto s = p.parseSessionFromBuffers(bufs, "dev", "prisma");
-    ASSERT_TRUE(s);
-    EXPECT_EQ(s->duration_seconds.value_or(0), 300);
-
-    EXPECT_FALSE(PrismaCardWriter::lineContainers({{"device.xml", {'x'}}}, "20300114").ok());
-}
-
-TEST(PrismaWriter, LinePaths) {
-    EXPECT_EQ(PrismaCardWriter::linePath("x/statistics_year.bin", ""),
-              "mnt/flash/data/statistics/statistics_year.bin");
-    EXPECT_EQ(PrismaCardWriter::linePath("trendCurves.tc", "20300114"),
-              "mnt/flash/data/therapy/trendcurves/20300114/trendCurves.tc");
-    EXPECT_EQ(PrismaCardWriter::linePath("signal_000001.wmedf", ""), "");
-    EXPECT_EQ(PrismaCardWriter::linePath("notes.txt", "20300114"), "");
-}
-
 TEST(PrismaWriter, ZipIsReadableAndStable) {
     std::map<std::string, std::vector<uint8_t>> files = {{"a/b.txt", {'h', 'i'}}, {"c", {}}};
     const auto z1 = PrismaCardWriter::zip(files, kRun1);

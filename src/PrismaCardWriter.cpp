@@ -496,63 +496,6 @@ PrismaTree PrismaCardWriter::fromHeld(const std::vector<PrismaHeldFile>& held,
     return tree;
 }
 
-// ── a prisma Line's containers ──────────────────────────────────────────────
-
-std::string PrismaCardWriter::linePath(const std::string& filename, const std::string& date) {
-    const std::string name = baseName(filename);
-    const std::string l = lower(name);
-    if (l.empty()) return "";
-    if (l == "device.xml" || l == "configuration.xml" || l == "config_notifications.ini" ||
-        l == "config_operatingtime.ini")
-        return "mnt/flash/conf/" + l;
-    if (l == "statistics_year.bin") return "mnt/flash/data/statistics/statistics_year.bin";
-    if (l == "therapy_hash.txt") return "mnt/flash/data/therapy/therapy_hash.txt";
-    if (date.size() != 8 || !allDigits(date)) return "";
-    if (l.size() > 6 && l.rfind("signal_", 0) == 0 && l.substr(l.size() - 6) == ".wmedf")
-        return "mnt/flash/data/therapy/signals/" + date + "/" + name;
-    if (l.rfind("event_", 0) == 0 && l.size() > 4 && l.substr(l.size() - 4) == ".xml")
-        return "mnt/flash/data/therapy/events/" + date + "/" + name;
-    if (l == "trendcurves.tc") return "mnt/flash/data/therapy/trendcurves/" + date + "/trendCurves.tc";
-    return "";
-}
-
-PrismaTree PrismaCardWriter::lineContainers(const std::vector<PrismaHeldFile>& held,
-                                            const std::string& date,
-                                            const std::optional<std::vector<uint8_t>>& held_pcfg) {
-    PrismaTree tree;
-    std::map<std::string, std::vector<uint8_t>> data, conf;
-    for (const auto& f : held) {
-        std::string inner = f.card_path;
-        std::replace(inner.begin(), inner.end(), '\\', '/');
-        if (inner.rfind("mnt/flash/", 0) != 0) inner = linePath(f.card_path, date);
-        if (inner.empty()) {
-            tree.warnings.push_back("not placed in a container: " + f.card_path);
-            continue;
-        }
-        auto& bucket = inner.rfind("mnt/flash/conf/", 0) == 0 ? conf : data;
-        if (!bucket.count(inner)) bucket[inner] = f.bytes;
-    }
-    // therapy.pdat carries the conf tree too, as the machine's does.
-    std::map<std::string, std::vector<uint8_t>> pdat = data;
-    for (const auto& [k, v] : conf) pdat[k] = v;
-    bool any_night = false;
-    for (const auto& [k, v] : data)
-        if (k.rfind("mnt/flash/data/therapy/signals/", 0) == 0) any_night = true;
-    if (!any_night) { tree.error = "no night in the therapy tree"; return tree; }
-    if (!data.count("mnt/flash/data/therapy/therapy_hash.txt"))
-        tree.warnings.push_back("therapy_hash.txt not held: left out (W14)");
-    tree.files["therapy.pdat"] = zip(pdat);
-    if (held_pcfg) {
-        tree.files["config.pcfg"] = *held_pcfg;
-    } else if (!conf.empty()) {
-        tree.files["config.pcfg"] = zip(conf);
-        tree.warnings.push_back("config.pcfg built from the conf tree (no real one held, W14)");
-    } else {
-        tree.warnings.push_back("no conf tree: config.pcfg not written");
-    }
-    return tree;
-}
-
 // ── writing a tree ──────────────────────────────────────────────────────────
 
 bool PrismaCardWriter::write(const PrismaTree& tree, const std::string& card_root,

@@ -12,8 +12,8 @@ LeakFlowBreath and OSCAR takes no breathing-rate channel, so both stay out),
 the event file the settings and the run's 1230/1231
 markers (no respiratory event), and one comment line says it came from
 Bluetooth. Gaps up to 10 s hold the last value; a longer one starts a new run.
-Card files pass unchanged (`fromHeld`), and a prisma Line's `therapy.pdat` /
-`config.pcfg` are built in one place (`lineContainers`, STORE ZIP). Every tree
+Card files pass unchanged (`fromHeld`). The prisma Line's container packing is
+not part of this release (it waits for a SleepHQ test). Every tree
 is read back by `PrismaParser` in the tests; golden files come from an
 independent generator (`tests/fixtures/lowenstein/gen/make_writer_golden.py`).
 
