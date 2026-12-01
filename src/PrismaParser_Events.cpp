@@ -24,8 +24,8 @@ std::optional<EventType> PrismaParser::mapRespEventId(int id) {
         case 151: return EventType::FLOW_LIMITATION;
         case 161: return EventType::LARGE_LEAK;
         case 181: return EventType::CSR;
-        // Named, still in no index: therapy start and stop (respEventName).
-        case 1230: case 1240:
+        // Named, still in no index: therapy start and end (respEventName).
+        case 1230: case 1231:
                   return EventType::OTHER;
         default:  break;
     }
@@ -42,13 +42,15 @@ std::optional<EventType> PrismaParser::mapRespEventId(int id) {
 // number is worse than a missing one. Named later from a real night beside the
 // maker's own view of it.
 //
-// hms-cpap SDD-085 amendment A (2026-12-01): 1230 and 1240 are NAMED now.
-// On one night the card's 1230 sat ~19 s from the machine's own Bluetooth
-// "therapy" (start) and 1240 ~16 s from its "idle" (stop), the card clock
-// being that far ahead. They stay EventType::OTHER, outside every index.
+// hms-cpap SDD-085 amendment A (2026-12-01): 1230 and 1231 are NAMED now.
+// All nine runs of night 20261130 open with 1230+1240+1241 and close with
+// 1231+1240+1241, and the first 1230 sat ~19 s from the machine's own
+// Bluetooth "therapy" (start), the card clock being that far ahead. So 1230
+// is therapy start and 1231 therapy end; 1240 and 1241 come at both ends and
+// stay unnamed. All stay EventType::OTHER, outside every index.
 bool PrismaParser::isKnownUnnamedRespEventId(int id) {
     switch (id) {
-        case 231: case 330: case 1008: case 1231: case 1241:
+        case 231: case 330: case 1008: case 1240: case 1241:
             return true;
         default:
             return false;
@@ -58,7 +60,7 @@ bool PrismaParser::isKnownUnnamedRespEventId(int id) {
 const char* PrismaParser::respEventName(int id) {
     switch (id) {
         case 1230: return "therapy start";
-        case 1240: return "therapy stop";
+        case 1231: return "therapy end";
         default:   return nullptr;
     }
 }

@@ -119,12 +119,12 @@ public:
     static std::optional<EventType> mapRespEventId(int id);
 
     /// RespEventIDs seen on a real SMART max card whose meaning is not
-    /// established (ingest SDD-064 D4): 231, 330, 1008, 1231, 1241. They are kept
+    /// established (ingest SDD-064 D4): 231, 330, 1008, 1240, 1241. They are kept
     /// as EventType::OTHER with the raw id in `details`, out of every index.
     static bool isKnownUnnamedRespEventId(int id);
 
     /// hms-cpap SDD-085 amendment A: the RespEventIDs named, still OTHER and
-    /// out of every index: 1230 "therapy start", 1240 "therapy stop".
+    /// out of every index: 1230 "therapy start", 1231 "therapy end".
     /// nullptr for every other id.
     static const char* respEventName(int id);
     static std::optional<int> mapTherapyMode(int prisma_mode);
