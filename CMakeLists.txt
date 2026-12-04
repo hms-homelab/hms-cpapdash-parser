@@ -61,6 +61,17 @@ if(CPAPDASH_PARSER_WITH_LOWENSTEIN)
     target_compile_definitions(cpapdash_parser PUBLIC CPAPDASH_WITH_LOWENSTEIN=1)
 endif()
 
+# A prisma LINE's therapy.pdat read while the machine is still writing it
+# (ingest SDD-068 D8). Optional and OFF by default because it needs zlib: the
+# WebAssembly and hms-cpap builds stay as they are until they turn it on.
+option(CPAPDASH_PARSER_WITH_PDAT_STREAM "Build the live therapy.pdat reader (needs zlib)" OFF)
+if(CPAPDASH_PARSER_WITH_PDAT_STREAM)
+    find_package(ZLIB REQUIRED)
+    target_sources(cpapdash_parser PRIVATE src/PrismaPdatStream.cpp)
+    target_link_libraries(cpapdash_parser PUBLIC ZLIB::ZLIB)
+    target_compile_definitions(cpapdash_parser PUBLIC CPAPDASH_WITH_PDAT_STREAM=1)
+endif()
+
 # Philips Respironics PRS1 parser (optional, no extra dependencies) -- see
 # sdlc/sdd/002, format in docs/PHILIPS_FORMAT.md.
 option(CPAPDASH_PARSER_WITH_PHILIPS "Build Philips Respironics PRS1 parser" OFF)
@@ -166,6 +177,9 @@ if(CPAPDASH_PARSER_BUILD_TESTS AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURC
     endif()
     if(CPAPDASH_PARSER_WITH_BMC)
         list(APPEND TEST_SOURCES tests/test_bmc.cpp)
+    endif()
+    if(CPAPDASH_PARSER_WITH_PDAT_STREAM)
+        list(APPEND TEST_SOURCES tests/test_prisma_pdat_stream.cpp)
     endif()
     if(CPAPDASH_PARSER_WITH_PHILIPS)
         list(APPEND TEST_SOURCES tests/test_philips.cpp)
