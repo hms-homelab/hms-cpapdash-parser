@@ -1,5 +1,20 @@
 # Changelog
 
+## [12.9.0] - 2026-12-03
+
+### a prisma LINE's therapy.pdat read while it is still being written (ingest SDD-068 D8)
+
+`readPdatSoFar` (`PrismaPdatStream.h`): a part-written `therapy.pdat` has no
+central directory yet, so it is read by its local file headers from offset 0,
+each entry's raw deflate stream inflated as far as the bytes go. A finished
+entry is complete with its CRC-32 checked (header or data descriptor, signed
+or not); the entry the bytes stop in comes back "so far", never an error; the
+walk ends at the central directory. Qualified by tests that cut a
+`therapy.pdat` built from the synthetic prisma fixtures at every byte offset.
+Behind the new option `CPAPDASH_PARSER_WITH_PDAT_STREAM` (needs zlib, OFF by
+default): the WebAssembly and hms-cpap builds are unchanged unless they turn
+it on.
+
 ## [12.8.0] - 2026-12-01
 
 ### prisma files are written as the machine writes them (SDD-015)
