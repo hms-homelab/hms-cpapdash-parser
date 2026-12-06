@@ -35,7 +35,8 @@ enum class EventType {
  * cleanly even when createParser() returns nullptr for it. PHILIPS is
  * parse-supported behind CPAPDASH_WITH_PHILIPS (System One, DreamStation 1 and
  * decrypted DreamStation 2, Family 0) and detect-only when that flag is off.
- * BMC parses only when built with CPAPDASH_WITH_BMC.
+ * BMC parses only when built with CPAPDASH_WITH_BMC. RESVENT (iBreeze) is
+ * always built (SDD-016).
  */
 enum class DeviceManufacturer {
     UNKNOWN,
@@ -43,7 +44,8 @@ enum class DeviceManufacturer {
     LOWENSTEIN,
     PHILIPS,
     BMC,
-    SEFAM
+    SEFAM,
+    RESVENT
 };
 
 std::string eventTypeToString(EventType type);

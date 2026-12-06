@@ -1,5 +1,6 @@
 #include "cpapdash/parser/ISessionParser.h"
 #include "cpapdash/parser/EDFParser.h"
+#include "cpapdash/parser/ResventParser.h"
 
 #include <algorithm>
 #include <cctype>
@@ -164,8 +165,9 @@ bool hasSefamSessionFolder(const std::string& dir_path, int depth) {
 
 DeviceManufacturer detectManufacturer(const std::vector<std::string>& filenames) {
     bool has_wmedf = false, has_sefam_ini = false, has_bmc_usr = false;
-    bool has_properties = false, has_edf = false;
+    bool has_properties = false, has_edf = false, has_resvent = false;
     for (const auto& f : filenames) {
+        if (!has_resvent && isResventRecordPath(f)) has_resvent = true;
         if (!has_wmedf && endsWithCI(f, ".wmedf")) has_wmedf = true;
         if (!has_sefam_ini && isSefamSessionIniPath(f)) has_sefam_ini = true;
         if (!has_bmc_usr && isBmcUsrFilename(f)) has_bmc_usr = true;
@@ -176,15 +178,43 @@ DeviceManufacturer detectManufacturer(const std::vector<std::string>& filenames)
     if (has_sefam_ini) return DeviceManufacturer::SEFAM;
     if (has_bmc_usr) return DeviceManufacturer::BMC;
     if (has_properties) return DeviceManufacturer::PHILIPS;
+    if (has_resvent) return DeviceManufacturer::RESVENT;
     if (has_edf) return DeviceManufacturer::RESMED;
     return DeviceManufacturer::UNKNOWN;
 }
+
+namespace {
+
+// A card root, or its THERAPY folder, or one of its day folders.
+bool hasResventRecord(const std::string& data_dir) {
+    std::error_code ec;
+    for (const fs::path& root : {fs::path(data_dir), fs::path(data_dir) / ".."}) {
+        const fs::path record = root / "THERAPY" / "RECORD";
+        for (const auto& month : fs::directory_iterator(record, ec)) {
+            if (!month.is_directory(ec)) continue;
+            std::error_code ec2;
+            for (const auto& day : fs::directory_iterator(month.path(), ec2)) {
+                if (!day.is_directory(ec2)) continue;
+                std::error_code ec3;
+                for (const auto& file : fs::directory_iterator(day.path(), ec3))
+                    if (isResventRecordPath(file.path().generic_string())) return true;
+            }
+        }
+    }
+    // A day folder handed on its own: THERAPY/RECORD/<yyyymm>/<dd>.
+    for (const auto& file : fs::directory_iterator(data_dir, ec))
+        if (isResventRecordPath(fs::absolute(file.path(), ec).generic_string())) return true;
+    return false;
+}
+
+}  // namespace
 
 DeviceManufacturer detectManufacturer(const std::string& data_dir) {
     if (hasFileWithExtension(data_dir, ".wmedf")) return DeviceManufacturer::LOWENSTEIN;
     if (hasSefamSessionFolder(data_dir, kSefamSearchDepth)) return DeviceManufacturer::SEFAM;
     if (hasMatchingFilename(data_dir, isBmcUsrFilename)) return DeviceManufacturer::BMC;
     if (hasMatchingFilename(data_dir, isPropertiesTxtFilename)) return DeviceManufacturer::PHILIPS;
+    if (hasResventRecord(data_dir)) return DeviceManufacturer::RESVENT;
     if (hasSubdirCaseInsensitive(data_dir, "DATALOG") || hasFileWithExtension(data_dir, ".edf"))
         return DeviceManufacturer::RESMED;
     return DeviceManufacturer::UNKNOWN;
@@ -295,6 +325,12 @@ std::unique_ptr<ISessionParser> createParser(DeviceManufacturer manufacturer) {
 #else
             return nullptr;
 #endif
+
+        case DeviceManufacturer::RESVENT:
+        {
+            extern std::unique_ptr<ISessionParser> createResventParser();
+            return createResventParser();
+        }
 
         default:
             return nullptr;

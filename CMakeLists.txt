@@ -28,6 +28,7 @@ add_library(cpapdash_parser STATIC
     src/EdfRecordCount.cpp
     src/WallClock.cpp
     src/TherapyProfile.cpp
+    src/ResventParser.cpp
 )
 
 target_include_directories(cpapdash_parser PUBLIC
@@ -125,6 +126,9 @@ if(CPAPDASH_PARSER_BUILD_TOOLS AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURC
         add_executable(bmc_probe tools/bmc_probe.cpp)
         target_link_libraries(bmc_probe cpapdash_parser)
     endif()
+    # Reads a Resvent iBreeze card and reports what the parser made of it (SDD-016).
+    add_executable(resvent_probe tools/resvent_probe.cpp)
+    target_link_libraries(resvent_probe cpapdash_parser)
 
     # Measures the flow-derived apnea detector against a machine that reports its
     # own apneas (SDD-006 §6). A tool and not a test: tests never run on a real
@@ -163,6 +167,7 @@ if(CPAPDASH_PARSER_BUILD_TESTS AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURC
         tests/test_str_record_writer.cpp
         tests/test_flow_events.cpp
         tests/test_wall_clock.cpp
+        tests/test_resvent.cpp
     )
     if(CPAPDASH_PARSER_WITH_LOWENSTEIN)
         list(APPEND TEST_SOURCES tests/test_prisma.cpp)

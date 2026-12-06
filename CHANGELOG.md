@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Resvent iBreeze cards are read (SDD-016)
+
+`ResventParser` and `DeviceManufacturer::RESVENT`, always built. A card is
+detected by its `THERAPY/RECORD/<yyyymm>/<dd>/` folder; `parseDay` returns a
+day folder's sessions together (the folder is the night). Each session
+carries the 25 Hz flow and pressure as minute rows and breaths, the machine's
+own trends (pressure, leak, respiratory rate, tidal volume, minute
+ventilation, Ti, I:E, and SpO2 and pulse when an oximeter is attached), its
+events (obstructive apnea; an id not measured yet is kept as `OTHER`), the
+machine's own counts beside ours, and the card's settings (CPAP or APAP, its
+pressures, ramp, humidity, heated tube, iPR). Every file's check is verified
+and a file that fails is refused. The format, what it was measured on and
+what is not measured yet (a full night among it) are in
+`docs/RESVENT_FORMAT.md`; the tests run on files built in code.
+`tools/resvent_probe` prints what the parser makes of a card.
+
 ## [12.9.0] - 2026-12-03
 
 ### a prisma LINE's therapy.pdat read while it is still being written (ingest SDD-068 D8)
