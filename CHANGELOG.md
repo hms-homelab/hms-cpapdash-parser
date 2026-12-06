@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [12.10.0] - 2026-12-06
 
 ### Resvent iBreeze cards are read (SDD-016)
 
