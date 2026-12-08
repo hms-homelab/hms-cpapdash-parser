@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### A session's summary shows its start in the thread's frame (hms-cpap #200)
+
+`ParsedSession::toString()` read `session_start` back with `std::localtime`,
+so under `WallClockLabels` its `Start:` line was the machine's wall clock
+moved by the host's zone (19:37:53 the day before for a 00:37:53 start on a
+host at UTC-5). It now reads it back with `wallClockFromTimeT`: a label shows
+the machine's wall clock, and the default frame shows what it always did.
+
 ## [12.10.0] - 2026-12-06
 
 ### Resvent iBreeze cards are read (SDD-016)
