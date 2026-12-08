@@ -1,8 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [12.10.1] - 2026-12-08
 
 ### A session's summary shows its start in the thread's frame (hms-cpap #200)
+
+Thanks to @nathanzm.
 
 `ParsedSession::toString()` read `session_start` back with `std::localtime`,
 so under `WallClockLabels` its `Start:` line was the machine's wall clock
