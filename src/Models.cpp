@@ -1,5 +1,6 @@
 #include "cpapdash/parser/Models.h"
 #include "cpapdash/parser/DesatDetector.h"
+#include "cpapdash/parser/WallClock.h"
 #include <numeric>
 #include <algorithm>
 #include <sstream>
@@ -421,7 +422,9 @@ std::string ParsedSession::toString() const {
 
     if (session_start.has_value()) {
         std::time_t start_time = std::chrono::system_clock::to_time_t(session_start.value());
-        oss << "Start: " << std::put_time(std::localtime(&start_time), "%Y-%m-%d %H:%M:%S") << "\n";
+        // In this thread's frame: a label reads back as the machine's wall clock.
+        const std::tm start_tm = wallClockFromTimeT(start_time);
+        oss << "Start: " << std::put_time(&start_tm, "%Y-%m-%d %H:%M:%S") << "\n";
     }
 
     if (duration_seconds.has_value()) {
