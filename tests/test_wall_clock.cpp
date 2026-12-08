@@ -436,3 +436,40 @@ TEST(WallClockLabels, ABmcSessionIsItsOwnStampsAndALabelHintPicksIt) {
     EXPECT_EQ(picked->duration_seconds, 600);
 }
 #endif
+
+// ── a session's summary ──────────────────────────────────────────────────────
+
+// hms-cpap #200: the summary read a label back through localtime, so under
+// labels its Start was the machine's wall clock moved by the host's zone.
+TEST(WallClockLabel, ASessionSummaryShowsTheMachinesWallClock) {
+    SKIP_WITHOUT_ZONES();
+    for (const char* zone : kZones) {
+        SCOPED_TRACE(zone);
+        HostZone z(zone);
+        WallClockLabels labels;
+        ParsedSession s;
+        s.session_start = wallClockLabel({2026, 11, 30, 0, 37, 53});
+        const std::string text = s.toString();
+        EXPECT_NE(text.find("Start: 2026-11-30 00:37:53\n"), std::string::npos) << text;
+    }
+}
+
+TEST(WallClockDefault, ASessionSummaryShowsTheStartInTheHostsZone) {
+    SKIP_WITHOUT_ZONES();
+    for (const char* zone : kZones) {
+        SCOPED_TRACE(zone);
+        HostZone z(zone);
+        std::tm t{};
+        t.tm_year = 2026 - 1900;
+        t.tm_mon = 10;
+        t.tm_mday = 30;
+        t.tm_hour = 0;
+        t.tm_min = 37;
+        t.tm_sec = 53;
+        t.tm_isdst = -1;
+        ParsedSession s;
+        s.session_start = Clock::from_time_t(std::mktime(&t));
+        const std::string text = s.toString();
+        EXPECT_NE(text.find("Start: 2026-11-30 00:37:53\n"), std::string::npos) << text;
+    }
+}
