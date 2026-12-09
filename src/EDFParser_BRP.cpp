@@ -63,7 +63,10 @@ bool EDFParser::parseBRPFile(EDFFile& edf, ParsedSession& session) {
     // 2:20am break that never appeared and a flow chart that stopped at 4am
     // while the summary metrics, which come from STR, covered the whole night.
     const auto header_start = edf.getStartTime();
-    const auto file_start = startFromFilename(edf.filepath()).value_or(header_start);
+    // A stretch of the file after a no-data record starts that much later
+    // (EDFFile::setWindow); the header's start already says so.
+    const auto named_start = startFromFilename(edf.filepath());
+    const auto file_start = named_start ? *named_start + edf.windowShift() : header_start;
 
     // Session start still comes from the first file, and only if nobody set it
     // from the folder name already.

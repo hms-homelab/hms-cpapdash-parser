@@ -162,6 +162,114 @@ TEST_F(BrpCheckpoints, TheBreakBetweenCheckpointsIsPreserved) {
     EXPECT_EQ(gap.count(), 58) << "mask-off break must remain visible in the series";
 }
 
+// ── a record that carries no data ───────────────────────────────────────────
+//
+// A file put together from captured sectors can keep ONE file with a record
+// nobody read correctly, written as the no-data marker (every 16-bit word
+// 0x8000). It keeps its place in time and holds nothing.
+
+std::vector<uint8_t> buildPLD(const std::string& ddmmyy, const std::string& hhmmss,
+                              int num_records);   // further down
+
+namespace {
+
+/// Record `r` of a buildBRP file becomes the no-data marker.
+void markNoData(std::vector<uint8_t>& buf, int r) {
+    const int header_bytes = 512, record_bytes = 1500 * 2;
+    for (int i = 0; i < record_bytes; i += 2) {
+        buf[header_bytes + r * record_bytes + i]     = 0x00;
+        buf[header_bytes + r * record_bytes + i + 1] = 0x80;
+    }
+}
+
+void writeBytes(const std::string& path, const std::vector<uint8_t>& buf) {
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+}
+
+}  // namespace
+
+TEST_F(BrpCheckpoints, ANoDataRecordIsABreakInsideOneFile) {
+    // Six minutes from 22:00, the third one (22:02) never read.
+    auto buf = buildBRP("01.07.26", "22.00.00", 6);
+    markNoData(buf, 2);
+    writeBytes((dir_ / "20260701_220000_BRP.edf").string(), buf);
+    auto sp = parseDir();
+    ASSERT_TRUE(sp != nullptr);
+    const auto& s = *sp;
+
+    ASSERT_EQ(s.breathing_summary.size(), 5u) << "the marked minute is not a minute of flow";
+    EXPECT_EQ(hhmm(s.breathing_summary[0].timestamp), "22:00:00");
+    EXPECT_EQ(hhmm(s.breathing_summary[1].timestamp), "22:01:00");
+    EXPECT_EQ(hhmm(s.breathing_summary[2].timestamp), "22:03:00") << "after it, at its own time";
+    EXPECT_EQ(hhmm(s.breathing_summary[4].timestamp), "22:05:00");
+    for (const auto& b : s.breathing_summary)
+        EXPECT_GT(b.min_flow_rate, -400.0) << "no minute holds the marker's value";
+
+    EXPECT_EQ(s.duration_seconds.value_or(0), 5 * 60) << "therapy measured, the break left out";
+    ASSERT_TRUE(s.session_end.has_value());
+    EXPECT_EQ(hhmm(*s.session_end), "22:06:00");
+}
+
+TEST_F(BrpCheckpoints, AFileWithoutAMarkerIsReadAsBefore) {
+    writeCheckpoint(dir_, "20260701_220000", "01.07.26", "22.00.00", 6);
+    EDFFile edf;
+    ASSERT_TRUE(edf.open((dir_ / "20260701_220000_BRP.edf").string()));
+    const auto runs = edf.dataRuns();
+    ASSERT_EQ(runs.size(), 1u);
+    EXPECT_EQ(runs[0], std::make_pair(0, 6));
+}
+
+TEST_F(BrpCheckpoints, TheStretchesAroundMarkersAreNamedInOrder) {
+    auto buf = buildBRP("01.07.26", "22.00.00", 8);
+    markNoData(buf, 0);
+    markNoData(buf, 3);
+    markNoData(buf, 4);
+    markNoData(buf, 7);
+    EDFFile edf;
+    ASSERT_TRUE(edf.open(buf.data(), buf.size()));
+    const auto runs = edf.dataRuns();
+    ASSERT_EQ(runs.size(), 2u);
+    EXPECT_EQ(runs[0], std::make_pair(1, 2));
+    EXPECT_EQ(runs[1], std::make_pair(5, 2));
+
+    // A window reads its own records and says how far in it starts.
+    edf.setWindow(5, 2);
+    EXPECT_EQ(edf.windowShift().count(), 300);
+    std::vector<double> flow;
+    EXPECT_EQ(edf.readSignal(0, flow), 2 * 1500);
+    edf.setWindow(0, 8);
+    EXPECT_EQ(edf.windowShift().count(), 0);
+
+    // Every record a marker: nothing to read.
+    auto none = buildBRP("01.07.26", "22.00.00", 2);
+    markNoData(none, 0);
+    markNoData(none, 1);
+    EDFFile empty;
+    ASSERT_TRUE(empty.open(none.data(), none.size()));
+    EXPECT_TRUE(empty.dataRuns().empty());
+}
+
+TEST_F(BrpCheckpoints, ANoDataRecordInThePldLeavesItsMinutesOut) {
+    writeCheckpoint(dir_, "20260701_220000", "01.07.26", "22.00.00", 4);
+    auto pld = buildPLD("01.07.26", "22.00.01", 4);
+    EDFFile shape;
+    ASSERT_TRUE(shape.open(pld.data(), pld.size()));
+    for (int i = 0; i < shape.record_size_bytes; i += 2) {
+        pld[shape.header_bytes + 1 * shape.record_size_bytes + i]     = 0x00;
+        pld[shape.header_bytes + 1 * shape.record_size_bytes + i + 1] = 0x80;
+    }
+    writeBytes((dir_ / "20260701_220001_PLD.edf").string(), pld);
+    auto sp = parseDir();
+    ASSERT_TRUE(sp != nullptr);
+    ASSERT_EQ(sp->breathing_summary.size(), 4u) << "the flow is whole";
+    int with_leak = 0;
+    for (const auto& b : sp->breathing_summary)
+        if (b.leak_rate.has_value()) ++with_leak;
+    EXPECT_LT(with_leak, 4) << "the PLD's marked stretch gave no values";
+    EXPECT_GT(with_leak, 0);
+}
+
 // session_end is the latest end seen, not whichever file happened to be parsed last.
 TEST_F(BrpCheckpoints, SessionEndIsTheLatestCheckpointEnd) {
     writeCheckpoint(dir_, "20260701_220000", "01.07.26", "22.00.00", 3);

@@ -111,7 +111,32 @@ public:
      */
     const std::string& filepath() const { return filepath_; }
 
+    // ── records that carry no data ──────────────────────────────────────────
+    //
+    // A file put together from a card's captured sectors can have a record
+    // whose bytes were never read correctly. Whoever builds the file keeps it
+    // ONE file and writes that record as the no-data marker: every 16-bit
+    // word of the record, its checksum included, is 0x8000. No machine writes
+    // such a record. It keeps its place in time and holds nothing: the
+    // records before it and after it are read as two stretches with a break
+    // between them, exactly as two checkpoint files are.
+
+    /// Each stretch of records that carry data, as {first record, count}, in
+    /// order. One stretch covering the file when no record is a marker; none
+    /// when the file has no record or every record is one.
+    std::vector<std::pair<int, int>> dataRuns() const;
+
+    /// Limits every read to `count` records from `first_record`: readSignal
+    /// returns those, actual_records is `count`, and getStartTime() and
+    /// windowShift() move on by the records before. setWindow(0, n) with the
+    /// file's own record count undoes it.
+    void setWindow(int first_record, int count);
+
+    /// How far into the file the window starts.
+    std::chrono::seconds windowShift() const;
+
 private:
+    int first_record_ = 0;
     std::string filepath_;
     std::vector<uint8_t> buffer_;  // For memory-buffer mode
     bool from_buffer_ = false;

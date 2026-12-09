@@ -229,7 +229,43 @@ std::chrono::system_clock::time_point EDFFile::getStartTime() const {
     t.tm_sec  = start_second;
     t.tm_isdst = -1;
     // The host's mktime, or the header's own fields as a label (SDD-013).
-    return std::chrono::system_clock::from_time_t(wallClockToTimeT(t));
+    return std::chrono::system_clock::from_time_t(wallClockToTimeT(t)) + windowShift();
+}
+
+std::chrono::seconds EDFFile::windowShift() const {
+    return std::chrono::seconds(static_cast<long long>(first_record_ * record_duration));
+}
+
+void EDFFile::setWindow(int first_record, int count) {
+    first_record_  = first_record < 0 ? 0 : first_record;
+    actual_records = count < 0 ? 0 : count;
+}
+
+std::vector<std::pair<int, int>> EDFFile::dataRuns() const {
+    std::vector<std::pair<int, int>> runs;
+    const int total = first_record_ + actual_records;
+    // The marker is made of 16-bit words: an 8-bit file has none.
+    bool words = record_size_bytes >= 2 && record_size_bytes % 2 == 0;
+    for (const auto& s : signals) words = words && s.bytes_per_sample == 2;
+    if (!words) {
+        if (actual_records > 0) runs.emplace_back(first_record_, actual_records);
+        return runs;
+    }
+    std::vector<char> rec(static_cast<size_t>(record_size_bytes));
+    int run_start = -1;
+    for (int r = first_record_; r < total; ++r) {
+        bool marker = readBytes(header_bytes + static_cast<long long>(r) * record_size_bytes,
+                                rec.data(), rec.size());
+        for (size_t i = 0; marker && i < rec.size(); i += 2)
+            marker = rec[i] == '\x00' && rec[i + 1] == '\x80';
+        if (!marker && run_start < 0) run_start = r;
+        if (marker && run_start >= 0) {
+            runs.emplace_back(run_start, r - run_start);
+            run_start = -1;
+        }
+    }
+    if (run_start >= 0) runs.emplace_back(run_start, total - run_start);
+    return runs;
 }
 
 int EDFFile::findSignal(const std::string& partial_label) const {
@@ -279,7 +315,7 @@ int EDFFile::readSignal(int signal_idx, std::vector<double>& out) {
     std::vector<char> raw_bytes(read_size);
 
     for (int rec = 0; rec < actual_records; ++rec) {
-        long long record_start = header_bytes + (long long)rec * record_size_bytes;
+        long long record_start = header_bytes + (long long)(first_record_ + rec) * record_size_bytes;
         long long read_offset = record_start + sig_offset_in_record;
 
         if (!readBytes(read_offset, raw_bytes.data(), read_size)) {

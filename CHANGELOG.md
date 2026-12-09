@@ -1,5 +1,22 @@
 # Changelog
 
+## [12.11.0] - 2026-12-09
+
+### A record that carries no data is a break, not a minute of readings
+
+A session file put together from a card's captured sectors can have a record
+nobody read correctly. Whoever builds the file can now keep it ONE file and
+write that record as the no-data marker: every 16-bit word of the record, its
+checksum included, is `0x8000`. No machine writes such a record.
+
+`EDFFile::dataRuns()` names the stretches of records that carry data,
+`setWindow()` limits reads to one of them and `windowShift()` says how far in
+it starts. `EDFParser` reads a ResMed BRP, PLD and SA2/SAD with a marker as
+the stretches around it, each at its own time, which is how two checkpoint
+files with a break between them were already read: the marked minute gives no
+flow, no breath and no minute row, and the session's duration leaves it out.
+A file without a marker is read exactly as before.
+
 ## [12.10.1] - 2026-12-08
 
 ### A session's summary shows its start in the thread's frame (hms-cpap #200)

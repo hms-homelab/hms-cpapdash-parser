@@ -10,6 +10,30 @@
 
 namespace cpapdash::parser {
 
+namespace {
+
+/// Runs `parse` on each stretch of `edf`'s records that carry data
+/// (EDFFile::dataRuns). A file with no no-data record is parsed once, whole,
+/// as always. One with such a record is parsed as the stretches around it,
+/// each placed at its own time, which is how two checkpoint files with a
+/// break between them are already read. True when any stretch parsed.
+template <typename Parse>
+bool eachDataRun(EDFFile& edf, Parse&& parse) {
+    const int all = edf.actual_records;
+    const auto runs = edf.dataRuns();
+    if (runs.empty()) return all > 0 ? false : parse();
+    if (runs.size() == 1 && runs[0].second == all) return parse();
+    bool any = false;
+    for (const auto& [first, count] : runs) {
+        edf.setWindow(first, count);
+        any = parse() || any;
+    }
+    edf.setWindow(0, all);
+    return any;
+}
+
+}  // namespace
+
 bool EDFParser::parseDeviceInfo(EDFFile& edf,
                                  std::string& serial_number,
                                  int& model_id,
@@ -115,21 +139,21 @@ std::unique_ptr<ParsedSession> EDFParser::parseSession(
             session->version_id = vid;
         }
 
-        parseBRPFile(edf, *session);
+        eachDataRun(edf, [&] { return parseBRPFile(edf, *session); });
     }
 
     // Parse ALL SAD files and combine vitals data
     for (const auto& sad_path : sad_files) {
         EDFFile edf;
         if (!edf.open(sad_path)) continue;
-        parseSADFile(edf, *session);
+        eachDataRun(edf, [&] { parseSADFile(edf, *session); return true; });
     }
 
     // Parse ALL PLD files and extract machine-calculated metrics
     for (const auto& pld_path : pld_files) {
         EDFFile edf;
         if (!edf.open(pld_path)) continue;
-        parsePLDFile(edf, *session);
+        eachDataRun(edf, [&] { parsePLDFile(edf, *session); return true; });
     }
 
     // Parse ALL EVE files (optional - written hours after the block they cover).
@@ -252,7 +276,7 @@ std::unique_ptr<ParsedSession> EDFParser::parseSessionFromBuffers(
             session->version_id = vid;
             device_info_read = true;
         }
-        if (parseBRPFile(edf, *session)) any_brp_parsed = true;
+        if (eachDataRun(edf, [&] { return parseBRPFile(edf, *session); })) any_brp_parsed = true;
     }
 
     // NO usable flow at all means NO session, which is the contract this form
@@ -273,7 +297,7 @@ std::unique_ptr<ParsedSession> EDFParser::parseSessionFromBuffers(
         EDFFile edf;
         if (!edf.open(v.data, v.size)) continue;
         if (!hasRecords(edf)) continue;
-        parseSADFile(edf, *session);
+        eachDataRun(edf, [&] { parseSADFile(edf, *session); return true; });
     }
 
     for (const auto& v : buffers.pld) {
@@ -281,7 +305,7 @@ std::unique_ptr<ParsedSession> EDFParser::parseSessionFromBuffers(
         EDFFile edf;
         if (!edf.open(v.data, v.size)) continue;
         if (!hasRecords(edf)) continue;
-        parsePLDFile(edf, *session);
+        eachDataRun(edf, [&] { parsePLDFile(edf, *session); return true; });
     }
 
     // Every EVE. parseEVEFile only appends, so the union falls out of the loop.
