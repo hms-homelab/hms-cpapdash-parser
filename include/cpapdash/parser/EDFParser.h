@@ -22,7 +22,7 @@ namespace cpapdash::parser {
  *   EVE.edf  Events / annotations (Apnea, Hypopnea, Arousal)
  *   SAD.edf  SpO2 @ 1 Hz, Heart Rate @ 1 Hz
  *   PLD.edf  Pressure/Load (9 channels @ 0.5 Hz)
- *   CSL.edf  Clinical summary
+ *   CSL.edf  Cheyne-Stokes stretches ("CSR Start" / "CSR End" annotations)
  *   STR.edf  Daily therapy summaries (81 signals, 1 record/day)
  */
 class EDFParser {
@@ -71,7 +71,7 @@ public:
         std::vector<ByteView> pld;   ///< chronological
         std::vector<ByteView> sad;   ///< chronological
         std::vector<ByteView> eve;   ///< any order
-        std::vector<ByteView> csl;   ///< presence only, sets has_summary
+        std::vector<ByteView> csl;   ///< Cheyne-Stokes stretches; presence also sets has_summary
     };
 
     static std::unique_ptr<ParsedSession> parseSessionFromBuffers(
@@ -156,6 +156,10 @@ private:
 
     static bool parseBRPFile(EDFFile& edf, ParsedSession& session);
     static bool parseEVEFile(EDFFile& edf, ParsedSession& session);
+    // A CSL marks each Cheyne-Stokes stretch with two annotations of no
+    // duration, "CSR Start" and "CSR End". Each pair becomes ONE CSR event
+    // lasting from the start to the end. Appends to session.events.
+    static bool parseCSLFile(EDFFile& edf, ParsedSession& session);
     static bool parseSADFile(EDFFile& edf, ParsedSession& session);
     static bool parsePLDFile(EDFFile& edf, ParsedSession& session);
 

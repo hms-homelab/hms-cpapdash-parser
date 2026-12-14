@@ -102,17 +102,18 @@ void ParsedSession::calculateMetrics() {
         metrics->ahi = apnea_hypopnea / hours;
     }
 
-    // Event duration statistics
-    if (!events.empty()) {
-        std::vector<double> durations;
-        double total_duration = 0.0;
-
-        for (const auto& event : events) {
-            durations.push_back(event.duration_seconds);
-            total_duration += event.duration_seconds;
-        }
-
-        metrics->avg_event_duration = total_duration / events.size();
+    // Event duration statistics. A Cheyne-Stokes stretch is a period of many
+    // minutes, not an event of seconds: counted here it would make one stretch
+    // the night's longest "event" and add its whole length to time in apnea.
+    std::vector<double> durations;
+    double total_duration = 0.0;
+    for (const auto& event : events) {
+        if (event.event_type == EventType::CSR) continue;
+        durations.push_back(event.duration_seconds);
+        total_duration += event.duration_seconds;
+    }
+    if (!durations.empty()) {
+        metrics->avg_event_duration = total_duration / durations.size();
         metrics->max_event_duration = *std::max_element(durations.begin(), durations.end());
 
         // Time in apnea (% of session)

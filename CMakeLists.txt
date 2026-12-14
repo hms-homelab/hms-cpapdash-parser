@@ -11,6 +11,7 @@ add_library(cpapdash_parser STATIC
     src/EDFParser_PLD.cpp
     src/EDFParser_SAD.cpp
     src/EDFParser_EVE.cpp
+    src/EDFParser_CSL.cpp
     src/OximetryCsv.cpp
     src/EDFParser_STR.cpp
     src/EDFWriter.cpp
@@ -147,6 +148,7 @@ if(CPAPDASH_PARSER_BUILD_TESTS AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURC
         tests/test_edf_file.cpp
         tests/test_brp_checkpoints.cpp
         tests/test_eve_multiblock.cpp
+        tests/test_csl_cheyne_stokes.cpp
         tests/test_event_classification.cpp
         tests/test_models.cpp
         tests/test_vld_parser.cpp

@@ -167,6 +167,13 @@ std::unique_ptr<ParsedSession> EDFParser::parseSession(
         session->has_events = true;
     }
 
+    // The CSL's Cheyne-Stokes stretches join the same timeline.
+    for (const auto& csl_path : csl_files) {
+        EDFFile edf;
+        if (!edf.open(csl_path)) continue;
+        parseCSLFile(edf, *session);
+    }
+
     // Events arrive per EVE file, so the concatenation is only sorted within
     // each block. Anything reading them as a timeline needs the whole night.
     std::sort(session->events.begin(), session->events.end(),
@@ -174,7 +181,6 @@ std::unique_ptr<ParsedSession> EDFParser::parseSession(
                   return a.timestamp < b.timestamp;
               });
 
-    // Parse CSL (optional - summary)
     session->has_summary = !csl_files.empty();
 
     // Calculate aggregated metrics
@@ -319,6 +325,15 @@ std::unique_ptr<ParsedSession> EDFParser::parseSessionFromBuffers(
         if (!hasRecords(edf)) continue;
         parseEVEFile(edf, *session);
         session->has_events = true;
+    }
+
+    // The CSL's Cheyne-Stokes stretches join the same timeline.
+    for (const auto& v : buffers.csl) {
+        if (!v.data || v.size == 0) continue;
+        EDFFile edf;
+        if (!edf.open(v.data, v.size)) continue;
+        if (!hasRecords(edf)) continue;
+        parseCSLFile(edf, *session);
     }
     // Ordered, because the concatenation is only sorted within each block.
     std::sort(session->events.begin(), session->events.end(),
