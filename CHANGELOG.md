@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [12.12.0] - 2026-12-13
 
 ### A ResMed night's Cheyne-Stokes stretches are read from its CSL
 
