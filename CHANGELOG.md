@@ -1,5 +1,27 @@
 # Changelog
 
+## [12.12.0] - 2026-12-13
+
+### A ResMed night's Cheyne-Stokes stretches are read from its CSL
+
+A ResMed CSL marks each Cheyne-Stokes stretch with two annotations of no
+duration, "CSR Start" and "CSR End". The parser only looked at whether a CSL
+existed, so every stretch in it went unread and a night showed at most the
+STR's daily CSR minutes. Both entry points now read it: each Start and the
+End after it become one `EventType::CSR` event lasting from one to the other.
+A Start with no End is kept with no duration, since its end is not known; an
+End with no Start is skipped. A night without Cheyne-Stokes has only
+"Recording starts" in its CSL and adds nothing.
+
+A stretch is in no index, as before for every CSR event. It is also left out
+of the event duration figures (average, longest, time in apnea): a stretch
+lasts minutes, and counted there one stretch would be the night's longest
+event. This applies to a Löwenstein prisma's CSR events too, which were
+counted in those figures until now.
+
+The file list in `EDFParser.h` called CSL a clinical summary; it is the
+Cheyne-Stokes file.
+
 ## [12.11.0] - 2026-12-09
 
 ### A record that carries no data is a break, not a minute of readings
