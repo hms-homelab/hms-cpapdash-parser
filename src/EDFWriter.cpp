@@ -45,9 +45,19 @@ std::string two(int v) {
 const char* const kMonths[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
                                "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
 
-size_t wholeRecords(const EDFWriteSignal& s) {
+// The no-data marker: int16 -32768. It means nothing only below a signal's
+// digital minimum (EDFFile::dataSamples); where the range takes it in, it
+// would read as a value.
+constexpr long kNoDataMarker = -32768;
+
+// The records a signal's samples reach: a last part-filled one included when
+// the signal can carry the marker for the samples it lacks, else only whole
+// ones, as before.
+size_t recordsReached(const EDFWriteSignal& s) {
     if (s.samples_per_record <= 0) return 0;
-    return s.samples.size() / static_cast<size_t>(s.samples_per_record);
+    const auto per = static_cast<size_t>(s.samples_per_record);
+    const bool can_pad = std::min(s.dig_min, s.dig_max) > kNoDataMarker;
+    return can_pad ? (s.samples.size() + per - 1) / per : s.samples.size() / per;
 }
 
 }  // namespace
@@ -56,7 +66,7 @@ std::vector<uint8_t> writeEDF(const EDFWriteSpec& spec) {
     std::vector<uint8_t> out;
     if (spec.signals.empty() || spec.record_duration <= 0) return out;
     size_t records = SIZE_MAX;
-    for (const auto& s : spec.signals) records = std::min(records, wholeRecords(s));
+    for (const auto& s : spec.signals) records = std::min(records, recordsReached(s));
     if (records == 0 || records == SIZE_MAX) return out;
 
     const size_t ns           = spec.signals.size();
@@ -94,9 +104,12 @@ std::vector<uint8_t> writeEDF(const EDFWriteSpec& spec) {
             const double span_dig  = static_cast<double>(s.dig_max - s.dig_min);
             const size_t base      = r * static_cast<size_t>(s.samples_per_record);
             for (int k = 0; k < s.samples_per_record; k++) {
-                double v = s.samples[base + static_cast<size_t>(k)];
+                const size_t i = base + static_cast<size_t>(k);
                 long d = s.dig_min;
-                if (!(v == v) && s.has_null_digital) {
+                double v = i < s.samples.size() ? s.samples[i] : 0.0;
+                if (i >= s.samples.size()) {
+                    d = kNoDataMarker;                                    // past its samples: no data
+                } else if (!(v == v) && s.has_null_digital) {
                     d = s.null_digital;                                   // the machine's null, unscaled
                 } else {
                     if (!(v == v)) v = 0.0;                               // NaN reads as zero

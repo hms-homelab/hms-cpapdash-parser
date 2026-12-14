@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased]
+
+### A last record part filled is written, its missing samples as no data (hms-cpap #212)
+
+Thanks to @bigfeetneedbigboots.
+
+`writeEDF` wrote only whole records, so the samples after the last one were
+dropped: a Bluetooth recovery with 273 flow and pressure samples at 6.25 Hz,
+in 4 s records of 25, kept 250 and lost the last 23 (3.68 s). The last record
+is now written too, each signal's missing samples as the no-data marker,
+int16 -32768 (`0x8000`), the value 12.11.0 reads as no data when a whole
+record is made of it. Nothing is put in their place. A signal can be padded
+only where -32768 is below its digital minimum, where it can never be one of
+its values; a signal whose digital range takes it in (a Crc16's, the whole
+int16) reaches whole records only, and a file stops at the records every
+signal reaches, so a Crc16 with a sample for each whole record keeps a file
+as it was. A one-sample-a-record layout (PLD, SAD) has no part record.
+
+The reader takes such a sample, inside an otherwise real record, as no data
+too. `EDFFile::dataRuns()` ends a stretch with a record that has one, and the
+new `EDFFile::dataSamples()` counts a signal's samples in the window up to
+its first marker sample in the last record. The BRP, PLD and SA2/SAD readers
+keep only those: the marker gives no flow, no breath and no sample, and the
+BRP's time is what its flow samples cover, in whole seconds, never rounded
+up (273 samples are 43 s, where 250 were 40). A record that is the marker
+entirely is read as before, and a file without a marker sample is read
+exactly as before.
+
 ## [12.12.0] - 2026-12-13
 
 ### A ResMed night's Cheyne-Stokes stretches are read from its CSL

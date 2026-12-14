@@ -51,6 +51,22 @@ bool EDFParser::parsePLDFile(EDFFile& edf, ParsedSession& session) {
     if (fl_idx >= 0) edf.readSignal(fl_idx, fl_data);
     if (tgt_vent_idx >= 0) edf.readSignal(tgt_vent_idx, tgt_vent_data);
 
+    // A channel's marker samples at the end of the last record carry nothing
+    // (EDFFile::dataSamples): each channel keeps only what it measured.
+    auto keepData = [&edf](int idx, std::vector<double>& v) {
+        if (idx >= 0) v.resize(std::min(v.size(), static_cast<size_t>(edf.dataSamples(idx))));
+    };
+    keepData(mask_press_idx, mask_press_data);
+    keepData(press_idx, press_data);
+    keepData(epr_press_idx, epr_press_data);
+    keepData(leak_idx, leak_data);
+    keepData(rr_idx, rr_data);
+    keepData(tv_idx, tv_data);
+    keepData(mv_idx, mv_data);
+    keepData(snore_idx, snore_data);
+    keepData(fl_idx, fl_data);
+    keepData(tgt_vent_idx, tgt_vent_data);
+
     // Determine sample count (use largest signal)
     size_t n_samples = 0;
     if (!leak_data.empty()) n_samples = leak_data.size();

@@ -16,6 +16,11 @@ bool EDFParser::parseSADFile(EDFFile& edf, ParsedSession& session) {
     std::vector<double> spo2_data, pulse_data;
     if (spo2_idx >= 0)  edf.readSignal(spo2_idx, spo2_data);
     if (pulse_idx >= 0) edf.readSignal(pulse_idx, pulse_data);
+    // Marker samples at the end of the last record carry nothing (EDFFile::dataSamples).
+    if (spo2_idx >= 0)
+        spo2_data.resize(std::min(spo2_data.size(), static_cast<size_t>(edf.dataSamples(spo2_idx))));
+    if (pulse_idx >= 0)
+        pulse_data.resize(std::min(pulse_data.size(), static_cast<size_t>(edf.dataSamples(pulse_idx))));
 
     // Both at 1 Hz -- one sample per second
     int n_samples = static_cast<int>(std::max(spo2_data.size(), pulse_data.size()));

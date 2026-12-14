@@ -1,5 +1,6 @@
 #include "cpapdash/parser/EDFFile.h"
 #include "cpapdash/parser/WallClock.h"
+#include <algorithm>
 #include <fstream>
 #include <cstring>
 #include <cstdlib>
@@ -254,18 +255,64 @@ std::vector<std::pair<int, int>> EDFFile::dataRuns() const {
     std::vector<char> rec(static_cast<size_t>(record_size_bytes));
     int run_start = -1;
     for (int r = first_record_; r < total; ++r) {
-        bool marker = readBytes(header_bytes + static_cast<long long>(r) * record_size_bytes,
-                                rec.data(), rec.size());
-        for (size_t i = 0; marker && i < rec.size(); i += 2)
-            marker = rec[i] == '\x00' && rec[i + 1] == '\x80';
+        const bool read = readBytes(header_bytes + static_cast<long long>(r) * record_size_bytes,
+                                    rec.data(), rec.size());
+        const bool marker = read && wholeMarker(rec);
         if (!marker && run_start < 0) run_start = r;
         if (marker && run_start >= 0) {
             runs.emplace_back(run_start, r - run_start);
             run_start = -1;
         }
+        // Marker samples among real ones: the stretch ends with this record.
+        if (!marker && read && run_start >= 0) {
+            bool part = false;
+            for (int s = 0; !part && s < num_signals; ++s) part = firstMarkerSample(rec, s) >= 0;
+            if (part) {
+                runs.emplace_back(run_start, r + 1 - run_start);
+                run_start = -1;
+            }
+        }
     }
     if (run_start >= 0) runs.emplace_back(run_start, total - run_start);
     return runs;
+}
+
+bool EDFFile::wholeMarker(const std::vector<char>& rec) {
+    if (rec.empty() || rec.size() % 2 != 0) return false;
+    for (size_t i = 0; i < rec.size(); i += 2)
+        if (rec[i] != '\x00' || rec[i + 1] != '\x80') return false;
+    return true;
+}
+
+int EDFFile::firstMarkerSample(const std::vector<char>& rec, int s) const {
+    if (s < 0 || s >= num_signals) return -1;
+    const auto& sig = signals[s];
+    // Only where -32768 is below the signal's digital range can it mean nothing.
+    if (sig.bytes_per_sample != 2 || std::min(sig.dig_min, sig.dig_max) <= -32768) return -1;
+    size_t at = 0;
+    for (int i = 0; i < s; ++i)
+        at += static_cast<size_t>(signals[i].samples_per_record * signals[i].bytes_per_sample);
+    for (int k = 0; k < sig.samples_per_record; ++k) {
+        const size_t b = at + static_cast<size_t>(k) * 2;
+        if (b + 1 >= rec.size()) return -1;
+        if (rec[b] == '\x00' && rec[b + 1] == '\x80') return k;
+    }
+    return -1;
+}
+
+int EDFFile::dataSamples(int signal_idx) const {
+    if (signal_idx < 0 || signal_idx >= num_signals || actual_records <= 0) return 0;
+    const int spr = signals[signal_idx].samples_per_record;
+    const int all = actual_records * spr;
+    if (record_size_bytes <= 0) return all;
+    std::vector<char> rec(static_cast<size_t>(record_size_bytes));
+    const int last = first_record_ + actual_records - 1;
+    if (!readBytes(header_bytes + static_cast<long long>(last) * record_size_bytes, rec.data(),
+                   rec.size()) ||
+        wholeMarker(rec))
+        return all;
+    const int k = firstMarkerSample(rec, signal_idx);
+    return k < 0 ? all : all - spr + k;
 }
 
 int EDFFile::findSignal(const std::string& partial_label) const {
