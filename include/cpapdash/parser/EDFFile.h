@@ -121,10 +121,29 @@ public:
     // records before it and after it are read as two stretches with a break
     // between them, exactly as two checkpoint files are.
 
+    //
+    // The marker can also stand for single samples inside a real record: a
+    // writer that had a last record's worth of samples short (EDFWriter) pads
+    // each signal's missing samples with 0x8000. A sample is that marker only
+    // where 0x8000 (int16 -32768) lies below the signal's digital minimum, so
+    // it can never be a value the signal carries (a Crc16, whose range is the
+    // whole int16, is never read as one). Such a record ends its stretch, and
+    // dataSamples() reads each signal up to its first marker sample in it:
+    // the samples before it are the record's data, and nothing after it in
+    // that record is read. No machine writes such a sample either.
+
     /// Each stretch of records that carry data, as {first record, count}, in
     /// order. One stretch covering the file when no record is a marker; none
-    /// when the file has no record or every record is one.
+    /// when the file has no record or every record is one. A record with
+    /// marker samples among real ones is the last record of its stretch.
     std::vector<std::pair<int, int>> dataRuns() const;
+
+    /// How many of signal `signal_idx`'s samples in the window carry data:
+    /// all of them (actual_records * samples_per_record), less those of the
+    /// window's last record from the signal's first marker sample on. A last
+    /// record that is a marker entirely is counted whole, as readSignal()
+    /// reads it.
+    int dataSamples(int signal_idx) const;
 
     /// Limits every read to `count` records from `first_record`: readSignal
     /// returns those, actual_records is `count`, and getStartTime() and
@@ -148,6 +167,12 @@ private:
 
     /** Read bytes from the backing store (file or buffer). */
     bool readBytes(long long offset, char* dest, size_t count) const;
+
+    /** Every 16-bit word of the record 0x8000 (the no-data record). */
+    static bool wholeMarker(const std::vector<char>& rec);
+
+    /** Index within the record of signal `s`'s first marker sample, -1 for none. */
+    int firstMarkerSample(const std::vector<char>& rec, int s) const;
 };
 
 } // namespace cpapdash::parser

@@ -74,8 +74,15 @@ bool EDFParser::parseBRPFile(EDFFile& edf, ParsedSession& session) {
         session.session_start = file_start;
     }
 
-    const auto file_seconds =
-        static_cast<int>(edf.actual_records * edf.record_duration);
+    // A last record padded with marker samples (EDFFile::dataSamples) holds
+    // only the time its flow samples cover, whole seconds, never rounded up.
+    auto file_seconds = static_cast<int>(edf.actual_records * edf.record_duration);
+    if (const int f = edf.findSignal("Flow"); f >= 0 && edf.signals[f].samples_per_record > 0) {
+        const int all  = edf.actual_records * edf.signals[f].samples_per_record;
+        const int real = edf.dataSamples(f);
+        if (real < all)
+            file_seconds = static_cast<int>(real * edf.record_duration / edf.signals[f].samples_per_record);
+    }
 
     // MAX, not last-one-wins. Checkpoints are parsed in name order, but a merge
     // that re-parsed an earlier one would otherwise pull the session end
@@ -129,6 +136,10 @@ bool EDFParser::parseBRPFile(EDFFile& edf, ParsedSession& session) {
     if (press_idx >= 0) {
         edf.readSignal(press_idx, press_data);
     }
+    // Marker samples at the end of the last record are no flow, no breath, no sample.
+    flow_data.resize(std::min(flow_data.size(), static_cast<size_t>(edf.dataSamples(flow_idx))));
+    if (press_idx >= 0)
+        press_data.resize(std::min(press_data.size(), static_cast<size_t>(edf.dataSamples(press_idx))));
 
     if (flow_data.empty()) {
         std::cerr << "Parser: No flow data read from BRP" << std::endl;

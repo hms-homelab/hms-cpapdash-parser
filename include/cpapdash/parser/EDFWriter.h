@@ -76,10 +76,17 @@ struct EDFWriteSpec {
     std::vector<EDFWriteSignal> signals;
 };
 
-/// Lay out the file. The record count is the smallest whole number of records
-/// any signal can fill; trailing samples that do not fill a record are
-/// dropped, never padded, so a file never claims time it has no data for.
-/// Empty when there is no signal or no whole record.
+/// Lay out the file. The record count is the fewest records any signal's
+/// samples reach, a last part-filled record included (hms-cpap #212: 273
+/// samples in 25-sample records are 11 records, not 10 with 23 dropped). In
+/// that last record each signal's missing samples are written as the no-data
+/// marker, int16 -32768 (0x8000), which this library's readers take as no
+/// sample (EDFFile::dataSamples): the file's samples read back exactly, and
+/// the time it holds is what they cover. Nothing is invented in their place.
+/// The marker means nothing only below a signal's digital minimum, so a
+/// signal whose digital range takes in -32768 reaches whole records only,
+/// and its trailing samples are dropped, as they always were. Empty when
+/// there is no signal or no record.
 std::vector<uint8_t> writeEDF(const EDFWriteSpec& spec);
 
 /// "Startdate 17-OCT-2026 X X X SRN=<serial> MID=<model> VID=<vid>", the

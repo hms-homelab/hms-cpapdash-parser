@@ -623,3 +623,288 @@ TEST(EDFWriter, AnAnnotationTooLongForARecordIsCutToFitNotSpilled) {
     ASSERT_TRUE(edf.open(b.data(), b.size()));
     EXPECT_EQ(edf.readAnnotations().size(), 1u);
 }
+
+// ── A last record part filled (hms-cpap #212) ──────────────────────────────
+// A Bluetooth recovery had 273 flow and pressure samples at 6.25 Hz, in the
+// stored-pages BRP layout of 4 s records of 25. Only whole records were
+// written, so 250 were kept and the last 23 (3.68 s) dropped. The last record
+// is now written too, each signal's missing samples as the no-data marker
+// 0x8000, and read back as exactly the samples there were.
+
+namespace {
+
+// The stored-pages BRP: Flow.40ms and Press.40ms at 25 per 4 s record in the
+// card's ranges, then a record-closing Crc16 of `crc_records` samples (its
+// range the whole int16, as the card's), filled with a stand-in checksum.
+EDFWriteSpec storedBrpSpec(size_t n, size_t crc_records) {
+    EDFWriteSpec spec;
+    spec.recording       = resmedRecordingField(sampleStart(), kSerial);
+    spec.start           = sampleStart();
+    spec.record_duration = 4.0;
+    EDFWriteSignal flow;
+    flow.label = "Flow.40ms"; flow.phys_dim = "L/s";
+    flow.phys_min = -2.0; flow.phys_max = 3.0; flow.dig_min = -1000; flow.dig_max = 1500;
+    flow.samples_per_record = 25;
+    // One breath a record (0.25 Hz), 0.5 L/s either way.
+    for (size_t i = 0; i < n; i++) flow.samples.push_back(0.5 * std::sin(2.0 * M_PI * i / 25.0));
+    EDFWriteSignal press;
+    press.label = "Press.40ms"; press.phys_dim = "cmH2O";
+    press.phys_min = 0.0; press.phys_max = 40.0; press.dig_min = 0; press.dig_max = 2000;
+    press.samples_per_record = 25;
+    for (size_t i = 0; i < n; i++) press.samples.push_back(8.0 + (i % 10) * 0.1);
+    EDFWriteSignal crc;
+    crc.label = "Crc16"; crc.phys_min = -32768; crc.phys_max = 32767;
+    crc.samples_per_record = 1;
+    crc.samples.assign(crc_records, 4660.0);
+    spec.signals = {flow, press, crc};
+    return spec;
+}
+
+// Word `w` of record `r` of a storedBrpSpec file (flow 0-24, pressure 25-49, Crc16 50).
+constexpr size_t kBrpHeader = 256 + 256 * 3, kBrpRecord = 51 * 2;
+int16_t brpWord(const std::vector<uint8_t>& b, size_t r, size_t w) {
+    const size_t at = kBrpHeader + r * kBrpRecord + w * 2;
+    return static_cast<int16_t>(b[at] | (b[at + 1] << 8));
+}
+void setBrpWord(std::vector<uint8_t>& b, size_t r, size_t w, int16_t v) {
+    const size_t at = kBrpHeader + r * kBrpRecord + w * 2;
+    b[at]     = static_cast<uint8_t>(static_cast<uint16_t>(v) & 0xFF);
+    b[at + 1] = static_cast<uint8_t>(static_cast<uint16_t>(v) >> 8);
+}
+
+std::unique_ptr<ParsedSession> parseBrp(const std::vector<uint8_t>& brp) {
+    return EDFParser::parseSessionFromBuffers(brp.data(), brp.size(), nullptr, 0, nullptr, 0,
+                                              std::vector<EDFParser::ByteView>{}, "device-1",
+                                              "sample", "20261017_064452");
+}
+
+}  // namespace
+
+TEST(EDFWriter, The273StoredSamplesOfIssue212AreAllWrittenAndReadBack) {
+    const auto spec = storedBrpSpec(273, 11);
+    const auto bytes = writeEDF(spec);
+    EDFFile edf;
+    ASSERT_TRUE(edf.open(bytes.data(), bytes.size()));
+    EXPECT_EQ(edf.num_records_header, 11) << "ten whole records and the 23 samples after them";
+    ASSERT_EQ(bytes.size(), kBrpHeader + 11 * kBrpRecord);
+
+    // On disk: the last record's 23 samples, then the marker for the 2 it lacks.
+    EXPECT_NE(brpWord(bytes, 10, 22), -32768);
+    EXPECT_EQ(brpWord(bytes, 10, 23), -32768);
+    EXPECT_EQ(brpWord(bytes, 10, 24), -32768);
+    EXPECT_NE(brpWord(bytes, 10, 25 + 22), -32768);
+    EXPECT_EQ(brpWord(bytes, 10, 25 + 23), -32768);
+    EXPECT_EQ(brpWord(bytes, 10, 25 + 24), -32768);
+    EXPECT_EQ(brpWord(bytes, 10, 50), 4660) << "the record's Crc16 is its own, not a marker";
+
+    const auto runs = edf.dataRuns();
+    ASSERT_EQ(runs.size(), 1u);
+    EXPECT_EQ(runs[0], std::make_pair(0, 11)) << "one stretch, the part record its last";
+    EXPECT_EQ(edf.dataSamples(0), 273);
+    EXPECT_EQ(edf.dataSamples(1), 273);
+    EXPECT_EQ(edf.dataSamples(2), 11);
+    std::vector<double> flow, press;
+    ASSERT_EQ(edf.readSignal(0, flow), 275);
+    ASSERT_EQ(edf.readSignal(1, press), 275);
+    for (size_t i = 0; i < 273; i++) {
+        EXPECT_NEAR(flow[i], spec.signals[0].samples[i], 0.002) << "flow " << i;
+        EXPECT_NEAR(press[i], spec.signals[1].samples[i], 0.02) << "pressure " << i;
+    }
+
+    // Parsed: 43.68 s of flow is 43 whole seconds of therapy, never 44.
+    const auto session = parseBrp(bytes);
+    ASSERT_TRUE(session);
+    EXPECT_EQ(session->duration_seconds.value_or(0), 43);
+    ASSERT_TRUE(session->session_start && session->session_end);
+    EXPECT_EQ(std::chrono::duration_cast<std::chrono::seconds>(*session->session_end -
+                                                               *session->session_start).count(), 43);
+    ASSERT_FALSE(session->breaths.empty());
+    for (const auto& b : session->breaths)
+        EXPECT_LT(b.onset, *session->session_start + std::chrono::milliseconds(43680))
+            << "no breath from the marker";
+
+    // Before: 250 samples, 40 s. The 23 samples add 3 whole seconds.
+    const auto before = parseBrp(writeEDF(storedBrpSpec(250, 10)));
+    ASSERT_TRUE(before);
+    EXPECT_EQ(before->duration_seconds.value_or(0), 40);
+}
+
+TEST(EDFWriter, ACrc16ThatIsMinus32768IsAChecksumNotAMarker) {
+    // The Crc16's range is the whole int16: 0x8000 is a checksum it can have.
+    auto bytes = writeEDF(storedBrpSpec(275, 11));
+    setBrpWord(bytes, 3, 50, -32768);
+    setBrpWord(bytes, 10, 50, -32768);
+    EDFFile edf;
+    ASSERT_TRUE(edf.open(bytes.data(), bytes.size()));
+    const auto runs = edf.dataRuns();
+    ASSERT_EQ(runs.size(), 1u);
+    EXPECT_EQ(runs[0], std::make_pair(0, 11));
+    EXPECT_EQ(edf.dataSamples(0), 275);
+    EXPECT_EQ(edf.dataSamples(2), 11);
+}
+
+TEST(EDFWriter, AWholeMarkerRecordIsStillABreakAndALastOneReadsAsBefore) {
+    // Record 5 the no-data record, every word of it 0x8000: two stretches, the
+    // second ending in the part record.
+    auto bytes = writeEDF(storedBrpSpec(273, 11));
+    for (size_t w = 0; w < 51; w++) setBrpWord(bytes, 5, w, -32768);
+    {
+        EDFFile edf;
+        ASSERT_TRUE(edf.open(bytes.data(), bytes.size()));
+        const auto runs = edf.dataRuns();
+        ASSERT_EQ(runs.size(), 2u);
+        EXPECT_EQ(runs[0], std::make_pair(0, 5));
+        EXPECT_EQ(runs[1], std::make_pair(6, 5));
+        edf.setWindow(6, 5);
+        EXPECT_EQ(edf.dataSamples(0), 4 * 25 + 23);
+        const auto session = parseBrp(bytes);
+        ASSERT_TRUE(session);
+        EXPECT_EQ(session->duration_seconds.value_or(0), 20 + 19) << "20 s, the break, then 19.68 s";
+    }
+    // A last record that is a marker entirely is not a part record: read
+    // whole by a window that holds it, as before, and left out of the stretches.
+    auto whole = writeEDF(storedBrpSpec(275, 11));
+    for (size_t w = 0; w < 51; w++) setBrpWord(whole, 10, w, -32768);
+    EDFFile edf;
+    ASSERT_TRUE(edf.open(whole.data(), whole.size()));
+    EXPECT_EQ(edf.dataSamples(0), 275);
+    const auto runs = edf.dataRuns();
+    ASSERT_EQ(runs.size(), 1u);
+    EXPECT_EQ(runs[0], std::make_pair(0, 10));
+}
+
+TEST(EDFWriter, MarkerSamplesInsideTheFileEndTheirStretch) {
+    // Record 2's last five flow samples are the marker, its pressure is not:
+    // the stretch ends with record 2, flow 70 samples into it, and the next
+    // record starts the next stretch at its own time.
+    auto bytes = writeEDF(storedBrpSpec(273, 11));
+    for (size_t k = 20; k < 25; k++) setBrpWord(bytes, 2, k, -32768);
+    EDFFile edf;
+    ASSERT_TRUE(edf.open(bytes.data(), bytes.size()));
+    const auto runs = edf.dataRuns();
+    ASSERT_EQ(runs.size(), 2u);
+    EXPECT_EQ(runs[0], std::make_pair(0, 3));
+    EXPECT_EQ(runs[1], std::make_pair(3, 8));
+    edf.setWindow(0, 3);
+    EXPECT_EQ(edf.dataSamples(0), 70);
+    EXPECT_EQ(edf.dataSamples(1), 75) << "each signal keeps what it has";
+    edf.setWindow(3, 8);
+    EXPECT_EQ(edf.dataSamples(0), 7 * 25 + 23);
+    const auto session = parseBrp(bytes);
+    ASSERT_TRUE(session);
+    EXPECT_EQ(session->duration_seconds.value_or(0), 11 + 31) << "11.2 s, then 31.68 s";
+}
+
+TEST(EDFWriter, ASignalWhoseRangeHoldsTheMarkerStillGetsWholeRecordsOnly) {
+    // A tail of 23 on a signal of the whole int16 range cannot be padded: the
+    // marker would read as a value. Its file stops at the whole records.
+    auto spec = storedBrpSpec(273, 11);
+    spec.signals[1].dig_min = -32768;
+    spec.signals[1].dig_max = 32767;
+    EDFFile edf;
+    const auto bytes = writeEDF(spec);
+    ASSERT_TRUE(edf.open(bytes.data(), bytes.size()));
+    EXPECT_EQ(edf.num_records_header, 10);
+    // And a Crc16 that does not reach the part record keeps the file at the
+    // records it does reach.
+    const auto capped = writeEDF(storedBrpSpec(273, 10));
+    EDFFile c;
+    ASSERT_TRUE(c.open(capped.data(), capped.size()));
+    EXPECT_EQ(c.num_records_header, 10);
+}
+
+TEST(EDFWriter, OneSamplePerRecordLayoutsHaveNoPartRecord) {
+    // PLD and SAD carry one sample a record: every sample fills one, so the
+    // writer pads nothing there and their record count is the shortest signal's.
+    StreamedPLD pld;
+    pld.start  = sampleStart();
+    pld.serial = kSerial;
+    pld.press_cmh2o.assign(7, 10.0);
+    pld.leak_lps.assign(5, 0.1);
+    EDFFile edf;
+    const auto bytes = writeResMedPLD(pld);
+    ASSERT_TRUE(edf.open(bytes.data(), bytes.size()));
+    EXPECT_EQ(edf.num_records_header, 5);
+    EXPECT_EQ(edf.dataSamples(edf.findSignalPrefix("Press")), 5);
+}
+
+namespace {
+
+// A PLD or SAD the way the 11 series writes one: one sample a record per
+// channel, each from zero, then the record's Crc16. `rows` records.
+std::vector<uint8_t> oneHzFile(const std::vector<std::pair<std::string, double>>& chans,
+                               double record_duration, size_t rows) {
+    EDFWriteSpec spec;
+    spec.recording       = resmedRecordingField(sampleStart(), kSerial);
+    spec.start           = sampleStart();
+    spec.record_duration = record_duration;
+    for (const auto& [label, value] : chans) {
+        EDFWriteSignal s;
+        s.label = label; s.phys_min = 0; s.phys_max = 300; s.dig_min = 0; s.dig_max = 300;
+        s.samples_per_record = 1;
+        s.samples.assign(rows, value);
+        spec.signals.push_back(s);
+    }
+    EDFWriteSignal crc;
+    crc.label = "Crc16"; crc.phys_min = -32768; crc.phys_max = 32767;
+    crc.samples_per_record = 1;
+    crc.samples.assign(rows, 4660.0);
+    spec.signals.push_back(crc);
+    return writeEDF(spec);
+}
+
+// Channel `c` of record `r` of a oneHzFile of `ns` signals (the Crc16 counted).
+void setOneHz(std::vector<uint8_t>& b, size_t ns, size_t r, size_t c, int16_t v) {
+    const size_t at = 256 + 256 * ns + (r * ns + c) * 2;
+    b[at]     = static_cast<uint8_t>(static_cast<uint16_t>(v) & 0xFF);
+    b[at + 1] = static_cast<uint8_t>(static_cast<uint16_t>(v) >> 8);
+}
+
+}  // namespace
+
+TEST(EDFWriter, AMarkerSampleInAPldRecordIsNoValueForThatChannel) {
+    // The last record's Leak.2s is the marker, its Press.2s real: the leak
+    // has four samples, not a fifth of -655 L/s, and the pressure five.
+    auto pld = oneHzFile({{"Press.2s", 10.0}, {"Leak.2s", 1.0}}, 2.0, 5);
+    setOneHz(pld, 3, 4, 1, -32768);
+    const auto brp = writeEDF(storedBrpSpec(275, 11));
+    auto session = EDFParser::parseSessionFromBuffers(
+        brp.data(), brp.size(), pld.data(), pld.size(), nullptr, 0,
+        std::vector<EDFParser::ByteView>{}, "device-1", "sample", "20261017_064452");
+    ASSERT_TRUE(session);
+    ASSERT_EQ(session->native_samples.leak.size(), 4u);
+    for (double v : session->native_samples.leak) EXPECT_NEAR(v, 60.0, 0.5);
+    EXPECT_EQ(session->native_samples.therapy.size(), 5u);
+}
+
+TEST(EDFWriter, MarkerSamplesInASadRecordAreNoReading) {
+    // Record 4: SpO2 the marker, the pulse real. Record 5: both the marker,
+    // the Crc16 its own, so not the no-data record: no second at all.
+    auto sad = oneHzFile({{"Pulse.1s", 62.0}, {"SpO2.1s", 95.0}}, 1.0, 6);
+    setOneHz(sad, 3, 4, 1, -32768);
+    {
+        const auto brp = writeEDF(storedBrpSpec(275, 11));
+        auto copy = sad;
+        copy.resize(256 + 256 * 3 + 5 * 3 * 2);       // records 0 to 4
+        // The header still says 6; the reader takes the 5 records there are.
+        auto session = EDFParser::parseSessionFromBuffers(
+            brp.data(), brp.size(), nullptr, 0, copy.data(), copy.size(),
+            std::vector<EDFParser::ByteView>{}, "device-1", "sample", "20261017_064452");
+        ASSERT_TRUE(session);
+        ASSERT_EQ(session->vitals.size(), 5u);
+        EXPECT_FALSE(session->vitals[4].spo2.has_value());
+        ASSERT_TRUE(session->vitals[4].heart_rate.has_value());
+        EXPECT_EQ(*session->vitals[4].heart_rate, 62);
+    }
+    setOneHz(sad, 3, 5, 0, -32768);
+    setOneHz(sad, 3, 5, 1, -32768);
+    const auto brp = writeEDF(storedBrpSpec(275, 11));
+    auto session = EDFParser::parseSessionFromBuffers(
+        brp.data(), brp.size(), nullptr, 0, sad.data(), sad.size(),
+        std::vector<EDFParser::ByteView>{}, "device-1", "sample", "20261017_064452");
+    ASSERT_TRUE(session);
+    // Record 4 ends a stretch (its SpO2 the marker) and record 5 is its own,
+    // with nothing in it: five seconds of vitals, the fifth with a pulse only.
+    ASSERT_EQ(session->vitals.size(), 5u);
+    EXPECT_FALSE(session->vitals[4].spo2.has_value());
+}
