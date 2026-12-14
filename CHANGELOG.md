@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [12.13.0] - 2026-12-14
 
 ### A last record part filled is written, its missing samples as no data (hms-cpap #212)
 
