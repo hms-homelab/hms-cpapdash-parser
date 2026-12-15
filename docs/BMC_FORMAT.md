@@ -18,6 +18,10 @@ Both decode with the same framing and the same word positions. Neither card is i
 repository and neither ever will be. The synthetic fixtures in `tests/` are written to
 the same layout.
 
+A newer Luna G3 firmware (`G3-2.11.`) writes a different layout, which this document
+calls **G3X** after the name OSCAR's release notes give it. It has its own section,
+"The G3X layout", at the end; everything before that section is the older layout.
+
 An independent reader (OSCAR 2.0.1, run as a black box, its source not consulted) was
 used to confirm the meaning of the fields marked **oracle**. Fields marked **screen**
 were read against the G3's own display, frame by frame, with the card's packets
@@ -42,7 +46,8 @@ assets and are ignored.
 
 The serial is not always the `NNCNNNNN` shape BMC_RESmart describes (`16C01034`): the
 measurement card's is eight digits. Detection therefore keys on an eight-character
-alphanumeric `.usr` whose base name is shared by a `.evt`.
+alphanumeric `.usr` whose base name is shared by a `.evt`. A G3X card has no `.usr`;
+see "The G3X layout" for how it is told.
 
 ## Raw data: one 256-byte packet per second
 
@@ -234,3 +239,176 @@ statistic. They are counted in the parser's notes instead.
 
 128 bytes: eight spaces, zeros, a file-type code at offset 0x20 (`.idx` 1, `.log` 4,
 `.evt` 6), the serial as ASCII at 0x34. Not otherwise interpreted.
+
+## The G3X layout
+
+Written by Luna G3 firmware `G3-2.11.` (measured on `G3-2.11.02.33`). OSCAR's public
+release notes call these cards "G3X", mention central and obstructive hypopneas on them,
+and mention cards that hold summary data only; those notes were used only to decide
+where to look. Every fact below is **measured** on two cards of this firmware (about a
+month of therapy, 658,849 records, and a single night, 21,590 records); neither card is
+in this repository. OSCAR was not used as an oracle for this layout. The synthetic
+fixtures in `tests/test_bmc_g3x.cpp` are written to it.
+
+### Files
+
+| File | Content |
+|---|---|
+| `<serial>.000`, `.001`, ... | Data: one 2048-byte record per second the blower runs. Each file is 64 MiB (32,768 records) but the last. |
+| `<serial>.evt` | Event records, 32 bytes each from offset 0 (no header region). |
+| `<serial>.idx` | A 2048-byte header, then one 2048-byte block per therapy day: where the day's records and events are, and the machine's own summary of the day. |
+| `<serial>.set` | Settings records; not read by the parser. |
+| `<serial>.log` | Log; not read. |
+
+There is **no `.usr`**, and the serial is eleven characters. A card is detected by its
+files: a stem of 8 to 12 alphanumerics with at least six digits that names both a
+numbered data file and a `.evt`, `.idx` or `.set`. The reader is chosen by the first
+data record's sync: `0xAAAD` is G3X, `0xAAAA` the older layout. A card with data files
+and a `.set` but no `.evt` reads as sessions with no events.
+
+**The data files are one stream.** Each file's first record is stamped one second after
+the previous file's last, and the `.idx` gives offsets into their concatenation. They are
+read in numbered order.
+
+### G3X record (2048 bytes, little endian)
+
+| Bytes | Content | How measured |
+|---|---|---|
+| 0-1 | `0xAAAD` sync | every record of both cards |
+| 2-3 | **session number**, a therapy-day counter (below) | |
+| 4-9 | year - 1900, month, day, hour, minute, second | |
+| 10-11 | **milliseconds** of the stamp, 0 to 999 | with them the stamps rise strictly; without them the seconds step +2 then +0 now and then, which they resolve |
+| 386-585 | **total flow**, 50 Hz, each sample written twice, signed, 0.1 L/min, zero at 0 | total minus patient flow is flat within a second and follows the vent curve plus the leak word |
+| 586-785 | **pressure**, 50 Hz, each sample written twice, 0.01 cmH2O | r 0.998 per minute with the set pressure; median 4.93 at a 5.00 setting |
+| 1322-1323 | **leak**, 0.1 L/min, the vent excluded | in a per-minute model total flow = vent(pressure) + k x leak, k 0.99 and 0.97 |
+| 1324-1325 | **tidal volume**, mL | per breath r 0.89 / 0.90 with the integrated patient flow, median ratio 0.96 |
+| 1326-1327 | **minute ventilation**, 0.1 L/min | r 0.91 per minute with tidal volume x rate |
+| 1328-1329 | **respiratory rate**, breaths/min | median ratio to the breath rate in the flow 1.00 and 0.96 |
+| 1390-1589 | **patient flow**, 50 Hz, each sample written twice, signed, 0.1 L/min, + inspiration | breath period median 4.8 s, integrated inspiratory volume median 435 mL |
+| 1674-1675 | set pressure minus the **minimum-pressure setting**, 0.01 cmH2O (five copies to 1683) | constant per settings period, equal to the `.set` minimum |
+| 1900-1901 | **set pressure**, 0.01 cmH2O (a copy at 1902) | equals the `.evt` pressure-change value within 3 s in 92% of changes |
+
+The 50 Hz channels are continuous across records. Other blocks vary (a channel that
+tracks pressure and flow and may be blower speed, a second pressure 0.12 to 0.24 cmH2O
+below the first, slow 10 Hz groups); their meaning is not established and they are not
+read. No word was found for I:E, Ti or Te.
+
+Tidal volume, minute ventilation and rate change once per breath and are 0 before the
+first breath: 0 is read as no reading, as in the older layout. A second whose 50
+pressure samples are all exactly 0 is no pressure reading.
+
+### Order, sessions and the therapy day
+
+Records are in time order (one 14 ms clock correction in 658,848 steps); the parser
+sorts by stamp and milliseconds anyway, and drops a record whose stamp and milliseconds
+repeat one already read. Holes of 1.5 to 5 s occur inside a blower run: missing seconds,
+not new runs. A record is placed in the waveform by its milliseconds.
+
+The session number counts **therapy days**, not mask-on periods: it stays the same over
+every blower run of one noon-to-noon day, turns over at 12:00:00 (within a second) even
+while the blower runs, and a day with no use takes no number. The parser's sessions are
+blower runs: a gap of more than 60 s, **or a new session number**, starts the next one,
+so a run across noon is split where the machine splits it. A night is the sleep day of
+its sessions, noon to noon, as for the older layout.
+
+### G3X events (`.evt`)
+
+| Bytes | Content |
+|---|---|
+| 0-1 | `0xAAAE` sync |
+| 2-3 | session number |
+| 4-15 | `0xFF` fill |
+| 16 | **type** |
+| 17-19 | type-dependent; not read |
+| 20-25 | **onset**: year - 1900, month, day, hour, minute, second (wall clock, not seconds since noon) |
+| 26-27 | onset milliseconds |
+| 28-31 | **duration in ms**, uint32 (type 66: two values instead) |
+
+Records are written mostly as an event ends, so they are **not in onset order**; the
+parser sorts them. An event belongs to the session its onset falls in (within 2 s); a
+session of the event's own number takes it when the event overlaps it at all, because an
+event begun seconds before the noon turnover carries the new day's number and the
+machine counts it in that day.
+
+Which types form the machine's indices is measured from the `.idx`: each of its per-type
+index slots equals 10 x count / hours for one type, and its AHI slot is the sum of five
+types. The obstructive / central reading of those five rests on the machine's own
+auto-pressure response, measured as the set pressure in the minute after an event
+against the 5 s before:
+
+| Type | Duration | Pressure raised after | In the machine's | Reported as |
+|---|---|---|---|---|
+| 3 | 10 to 49 s | 90% | apnea index | `OBSTRUCTIVE` (obstructive apnea) |
+| 4 | 11 to 57 s | 23% | apnea index | `CLEAR_AIRWAY` (clear-airway apnea) |
+| 2 | 10 to 51 s | 30% | apnea index, summed with 3 and 4 | `APNEA` (an apnea the machine does not classify) |
+| 7 | 10 to 52 s | 79% | hypopnea index | `HYPOPNEA`, details "obstructive hypopnea" |
+| 8 | 10 to 36 s | 26% | hypopnea index | `HYPOPNEA`, details "central hypopnea" |
+
+All five count toward the AHI (`IndexKind::AHI`), as they do in the machine's. Every
+other type is counted in the parser's notes and never emitted: type 10 (a separate index
+slot, not in the AHI), 9 and 67 (spans of minutes to hours), 11 and 14 to 16 (seconds
+long, around inspiration), 12 and 13 (one pair per breath), 64 and 65 (blower start and
+stop), 66 (a setting change).
+
+### `.idx`
+
+Each 2048-byte block after the header (offsets within the block):
+
+| Offset | Content |
+|---|---|
+| 0x00 | `0xAAAA`, session number (uint16 at 0x02) |
+| 0x08 | sleep day: year - 1900, month, day, 12 |
+| 0x10, 0x14, 0x18 | data stream byte start, end, length: exactly the day's first and last record |
+| 0x1C, 0x20, 0x24 | `.evt` byte start, end, length |
+| 0x80 | `IT` |
+| 0x94 | **usage with the blower on**, seconds, uint32: the day's record count within 0.4% |
+| 0x98 | **usage with the mask on**, seconds, uint32 |
+| 0xA4 | blower runs, uint16 |
+| 0xD0 + 2i | indices x 10 per mask-on hour, uint16; i = 10 is the **AHI** |
+
+The two usages are equal on almost every day. Where they differ the card shows long
+stretches with the blower on and no breathing, and the machine's indices divide by the
+**mask-on** figure. No record field reproduces mask-on time second by second.
+
+The rest of a block (settings copies, usage blocks, version strings, and identifier
+strings) is not read and never surfaced.
+
+### Therapy time and summary-only days
+
+A session's `duration_seconds`, which every index divides by, is **mask-on time where
+the card has an `.idx`**: the session's records less its share of the day's mask-off
+time (the `.idx` blower-on minus mask-on seconds). The card does not say which seconds
+those were, so the day's mask-off time is shared among its sessions in proportion to
+their length; a night's total is the machine's mask-on time. Without an `.idx` it is
+blower-on time, one second per record. `data_records` is always the record count.
+
+A day the `.idx` summarises but for which the card holds under half the blower time as
+records is **summary only** (`BmcDaySummary::summary_only`, counted in
+`BmcNotes::summary_only_days`). Its few records are reported as what they are; the
+machine's hours and AHI stay in `BmcCard::days` and are never turned into therapy time
+or events, as a summary is never a parsed session for any other machine.
+
+### What the parser reports per minute (G3X)
+
+| Field | From |
+|---|---|
+| `avg/max/min_flow_rate` | patient flow, L/min |
+| `total_leak` | mean total flow: vent plus leak |
+| `avg/max/min_pressure` | the pressure channel, cmH2O (no per-model scale: this layout writes 0.01 cmH2O) |
+| `therapy_pressure` | the set pressure |
+| `tidal_volume`, `minute_ventilation`, `respiratory_rate` | the record words |
+| `leak_rate`, `leak_min`, `leak_max` | the leak word |
+| `inspiratory_time`, `expiratory_time`, `ie_ratio` | the breaths found in patient flow, never across a missing second |
+| `epr_pressure`, `flow_limitation` | not reported: exhalation relief and flow limitation are not pinned on this layout |
+
+`flow_measured` and `pressure_measured` follow the same half-the-minute rule as the
+older layout. Each breath's tidal volume is the flow's integral (no record word has been
+tied to a breath's end). `settings.min_pressure` is the minimum-pressure setting.
+`BmcParser::waveform` returns 50 Hz patient flow and pressure (`sample_rate` 50).
+
+### Checked against the machine
+
+On every day of the month-long card with therapy data (31 days), the parser's events
+per type are the `.evt`'s, its therapy hours are the machine's `.idx` mask-on hours within
+0.05 h, and its AHI is the machine's own `.idx` AHI within 0.2 (the machine rounds its
+index to 0.1 per hour). `tools/bmc_probe` prints that comparison for any G3X card.

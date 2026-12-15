@@ -1,5 +1,40 @@
 # Changelog
 
+## [12.14.0] - 2026-12-14
+
+### A Luna G3 card in the newer layout (G3X, firmware G3-2.11.x) is read
+
+Newer Luna G3 firmware writes a different card: 2048-byte records with sync
+`0xAAAD`, one per second at 50 Hz, a `.evt` of `0xAAAE` records stamped in
+wall-clock time, an `.idx` with the machine's own daily summary, and no
+`.usr`. Such a card was not detected at all. `detectManufacturer` now names
+it BMC (an 8 to 12 character serial with a numbered file and its `.evt`,
+`.idx` or `.set`), and `BmcParser` reads it beside the older layout, chosen
+by the first record's sync, so `readCard`, `buildBmcCard`, `sessionFromCard`,
+`flowApneas`, `waveform` and both `parseSession` entry points take either
+card unchanged.
+
+Sessions are blower runs, split also where the machine's therapy-day counter
+turns over at noon; nights are the noon-to-noon sleep day as before. Per
+minute: patient flow, pressure, total flow, leak, tidal volume, minute
+ventilation, rate and set pressure, unmeasured never 0. Events: obstructive
+and clear-airway apneas, the machine's unclassified apnea, and obstructive and
+central hypopneas (as `HYPOPNEA` with details); the index is an AHI. Other
+types are counted in the notes. With the card's `.idx`, therapy time is the
+machine's mask-on time; a day the `.idx` summarises with almost no data on the
+card is flagged summary only and never made into therapy. On a month-long
+card every day's events per type match the `.evt` and the AHI matches the
+machine's own within 0.2.
+
+New public API: `BmcLayout`, `BmcCard::layout/g3x/g3x_events/days`,
+`BmcSessionSpan::mask_off_seconds`, `BmcNotes::layout/summary_only_days`,
+`BmcG3xSecond`, `BmcG3xEventRecord`, `BmcDaySummary`, `decodeBmcG3xRecord`,
+`decodeBmcG3xEvents`, `decodeBmcG3xIndex`, `applyBmcIndex`, a
+`buildBmcCard` overload taking the `.idx`, and `bmcRecordBytes` /
+`bmcRecordStamp` for a caller that splits a card's raw bytes by record.
+`tools/bmc_probe` prints a G3X card's days beside the machine's summary.
+Format: docs/BMC_FORMAT.md, "The G3X layout".
+
 ## [12.13.0] - 2026-12-14
 
 ### A last record part filled is written, its missing samples as no data (hms-cpap #212)

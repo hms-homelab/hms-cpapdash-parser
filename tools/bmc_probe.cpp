@@ -8,6 +8,10 @@
 // repository. Its output on a real card is the accuracy check the synthetic
 // fixtures in tests/ cannot be.
 //
+// A G3X card (docs/BMC_FORMAT.md, "The G3X layout") gets a table instead: per
+// sleep day, the parser's hours, events and AHI beside the machine's own .idx
+// summary of the same day.
+//
 //   bmc_probe <card folder>
 
 #include "cpapdash/parser/BmcParser.h"
@@ -18,6 +22,8 @@
 #include <cstdio>
 #include <ctime>
 #include <map>
+#include <set>
+#include <string>
 #include <vector>
 
 using namespace cpapdash::parser;
@@ -196,6 +202,95 @@ void checkWaves(const BmcCard& card, const BmcSessionSpan& span, const ParsedSes
                 corr(ours, machine), median(ratio), ours.size());
 }
 
+std::string day(BmcCivilSeconds noon) { return fmt(bmcToTimePoint(noon)).substr(0, 10); }
+
+// A G3X card: per sleep day, what the parser reports (its sessions merged, as a
+// night is) beside what the machine summarised in its .idx.
+int probeG3x(const BmcCard& card) {
+    const auto& n = card.notes;
+    std::printf("layout G3X: records %d, refused %d, duplicates %d, out of order %s\n", n.packets,
+                n.refused_packets, n.duplicate_seconds, n.out_of_order ? "yes" : "no");
+    std::printf("event records %zu, refused %d, AHI-type events outside every session %d\n",
+                card.g3x_events.size(), n.refused_event_records, n.events_outside_session);
+    std::printf("sessions %d, .idx days %zu, summary-only days %d\n", n.sessions, card.days.size(),
+                n.summary_only_days);
+
+    struct Night {
+        int sessions = 0, records = 0, therapy = 0, oa = 0, ca = 0, a = 0, oh = 0, ch = 0;
+        std::vector<double> pressure, set, vt, rr, leak;
+    };
+    std::map<BmcCivilSeconds, Night> nights;
+    BmcNotes all;
+    for (const auto& span : card.sessions) {
+        BmcNotes per;
+        const auto s = BmcParser::sessionFromCard(card, span, "probe", "BMC", &per);
+        auto& night = nights[bmcSleepDayNoon(span.start)];
+        ++night.sessions;
+        night.records += span.seconds;
+        night.therapy += *s->duration_seconds;
+        for (const auto& e : s->events) {
+            if (e.event_type == EventType::OBSTRUCTIVE) ++night.oa;
+            else if (e.event_type == EventType::CLEAR_AIRWAY) ++night.ca;
+            else if (e.event_type == EventType::APNEA) ++night.a;
+            else if (e.event_type == EventType::HYPOPNEA)
+                ++(e.details && *e.details == "central hypopnea" ? night.ch : night.oh);
+        }
+        for (const auto& m : s->breathing_summary) {
+            if (m.pressure_measured) night.pressure.push_back(m.avg_pressure);
+            if (m.therapy_pressure) night.set.push_back(*m.therapy_pressure);
+            if (m.tidal_volume) night.vt.push_back(*m.tidal_volume);
+            if (m.respiratory_rate) night.rr.push_back(*m.respiratory_rate);
+            if (m.leak_rate) night.leak.push_back(*m.leak_rate);
+        }
+        for (const auto& [type, count] : per.span_types) all.span_types[type] += count;
+    }
+
+    std::printf("\nsleep day   sess  rec h  ours h  idx blower/mask h  OA  CA   A  OH  CH  "
+                "AHI ours  AHI idx  |  P med  set med  Vt  RR  leak\n");
+    std::map<BmcCivilSeconds, const BmcDaySummary*> idx;
+    for (const auto& d : card.days) idx[d.sleep_day_noon] = &d;
+    std::set<BmcCivilSeconds> keys;
+    for (const auto& [k, v] : nights) keys.insert(k);
+    for (const auto& [k, v] : idx) keys.insert(k);
+    for (const auto k : keys) {
+        const auto it = nights.find(k);
+        const auto d = idx.find(k);
+        char ours[160] = "", theirs[96] = "  -", ahi[16] = "   -";
+        if (it != nights.end()) {
+            const auto& t = it->second;
+            const int ev = t.oa + t.ca + t.a + t.oh + t.ch;
+            std::snprintf(ours, sizeof(ours), "%4d  %5.2f  %6.2f", t.sessions, t.records / 3600.0,
+                          t.therapy / 3600.0);
+            if (t.therapy > 0) std::snprintf(ahi, sizeof(ahi), "%5.1f", ev * 3600.0 / t.therapy);
+        } else {
+            std::snprintf(ours, sizeof(ours), "%4s  %5s  %6s", "-", "-", "-");
+        }
+        if (d != idx.end())
+            std::snprintf(theirs, sizeof(theirs), "%6.2f / %5.2f%s", d->second->blower_seconds / 3600.0,
+                          d->second->mask_seconds / 3600.0, d->second->summary_only ? "*" : " ");
+        std::printf("%s  %s  %-18s", day(k).c_str(), ours, theirs);
+        if (it != nights.end()) {
+            const auto& t = it->second;
+            std::printf("%3d %3d %3d %3d %3d", t.oa, t.ca, t.a, t.oh, t.ch);
+        } else {
+            std::printf("%19s", "");
+        }
+        std::printf("  %8s  %7s", ahi,
+                    d != idx.end() ? std::to_string(d->second->ahi_x10 / 10.0).substr(0, 5).c_str() : "-");
+        if (it != nights.end()) {
+            const auto& t = it->second;
+            std::printf("  |  %5.2f  %7.2f  %3.0f  %2.0f  %4.1f", median(t.pressure), median(t.set),
+                        median(t.vt), median(t.rr), median(t.leak));
+        }
+        std::printf("\n");
+    }
+    std::printf("(* summary only: the card holds under half the day's blower time as data)\n");
+    std::printf("types not emitted:");
+    for (const auto& [type, count] : all.span_types) std::printf(" %d:%d", type, count);
+    std::printf("\n");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -208,6 +303,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "no BMC card (serial-named raw files + .evt) in %s\n", argv[1]);
         return 1;
     }
+    if (card->layout == BmcLayout::G3X) return probeG3x(*card);
     const auto& n = card->notes;
     const auto scale = bmcPressureScale(card->model);
     std::printf("model \"%s\": %s\n", card->model.c_str(),

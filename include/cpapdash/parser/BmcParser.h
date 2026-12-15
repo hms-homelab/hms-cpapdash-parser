@@ -139,7 +139,121 @@ struct BmcSessionSpan {
     BmcCivilSeconds end = 0;    // the last packet's second
     int seconds = 0;            // packets in it
     int session_number = 0;     // word 1 of its first packet
+    /** G3X only: seconds of this span the machine counted as mask off (its .idx
+     *  says how many for the whole therapy day; see applyBmcIndex). Therapy time
+     *  is `seconds` minus these. Always 0 on a legacy card. */
+    int mask_off_seconds = 0;
 };
+
+// ---------------------------------------------------------------------------
+// The newer layout, "G3X" (Luna G3 firmware G3-2.11.x). docs/BMC_FORMAT.md,
+// "The G3X layout", has every fact and how it was measured. A card is one or
+// the other, told apart by the first record's sync.
+// ---------------------------------------------------------------------------
+
+enum class BmcLayout {
+    Legacy,  ///< 256-byte packets, sync 0xAAAA (G2S, G3 before 2.11)
+    G3X      ///< 2048-byte records, sync 0xAAAD; .evt records sync 0xAAAE
+};
+
+constexpr size_t kBmcG3xRecordBytes = 2048;
+constexpr uint16_t kBmcG3xSync = 0xAAAD;
+constexpr uint16_t kBmcG3xEventSync = 0xAAAE;
+constexpr size_t kBmcG3xEventRecordBytes = 32;
+/** The .idx: a 2048-byte header, then one 2048-byte block per session number. */
+constexpr size_t kBmcG3xIndexBlockBytes = 2048;
+/** Waveform samples per record, one record per second. */
+constexpr int kBmcG3xWaveHz = 50;
+
+/** Byte offsets inside a G3X record (docs/BMC_FORMAT.md, "G3X record"). */
+namespace bmc_g3x_byte {
+constexpr size_t kSync          = 0;
+constexpr size_t kSessionNumber = 2;     // uint16, a therapy-day counter
+constexpr size_t kStamp         = 4;     // year-1900, month, day, hour, minute, second
+constexpr size_t kMillis        = 10;    // uint16, 0..999
+constexpr size_t kTotalFlow     = 386;   // 100 int16, each sample twice: 50 Hz, 0.1 L/min
+constexpr size_t kPressure      = 586;   // 100 int16, each sample twice: 50 Hz, 0.01 cmH2O
+constexpr size_t kLeak          = 1322;  // uint16, 0.1 L/min, vent excluded
+constexpr size_t kTidalVolume   = 1324;  // uint16, mL
+constexpr size_t kMinuteVent    = 1326;  // uint16, 0.1 L/min
+constexpr size_t kRespRate      = 1328;  // uint16, breaths/min
+constexpr size_t kPatientFlow   = 1390;  // 100 int16, each sample twice: 50 Hz, 0.1 L/min
+constexpr size_t kSetAboveMin   = 1674;  // uint16, set pressure minus the minimum setting
+constexpr size_t kSetPressure   = 1900;  // uint16, 0.01 cmH2O
+}  // namespace bmc_g3x_byte
+
+/** One G3X record, reduced to what the parser reads. */
+struct BmcG3xSecond {
+    BmcCivilSeconds stamp = 0;
+    uint16_t millis = 0;
+    uint16_t session_number = 0;
+    std::array<int16_t, kBmcG3xWaveHz> patient_flow{};  // 0.1 L/min, + inspiration
+    std::array<int16_t, kBmcG3xWaveHz> pressure{};      // 0.01 cmH2O
+    int32_t total_flow_sum = 0;   // the second's 50 total-flow samples summed, 0.1 L/min
+    uint16_t leak = 0;            // 0.1 L/min
+    uint16_t tidal_volume = 0;    // mL; 0 = no reading
+    uint16_t minute_vent = 0;     // 0.1 L/min; 0 = no reading
+    uint16_t resp_rate = 0;       // breaths/min; 0 = no reading
+    uint16_t set_pressure = 0;    // 0.01 cmH2O; 0 = no reading
+    uint16_t set_above_min = 0;   // 0.01 cmH2O
+};
+
+/** nullopt when the sync is not 0xAAAD or the stamp is not a real date and time. */
+std::optional<BmcG3xSecond> decodeBmcG3xRecord(const uint8_t* record);
+
+/** One G3X .evt record. The onset is wall-clock time, not seconds since noon. */
+struct BmcG3xEventRecord {
+    int session_number = 0;
+    int type = 0;
+    BmcCivilSeconds onset = 0;
+    int onset_millis = 0;
+    uint32_t duration_ms = 0;   // for type 66 (a setting change) two values, not a duration
+    /** Index into BmcCard::sessions of the session it belongs to, -1 for none:
+     *  the one its onset falls in (within kBmcG3xEventSlackSeconds), the one of
+     *  its own session number first where a noon turnover puts two together. */
+    int session_index = -1;
+};
+
+/** How far outside a session's records an event's onset may fall and still be
+ *  its own: a record is stamped at the start of its second. */
+constexpr int kBmcG3xEventSlackSeconds = 2;
+
+/** G3X .evt record types the parser reads (docs/BMC_FORMAT.md, "G3X events"). */
+namespace bmc_g3x_event {
+constexpr int kApnea              = 2;  // in the machine's apnea index, not classified
+constexpr int kObstructiveApnea   = 3;
+constexpr int kClearAirwayApnea   = 4;
+constexpr int kObstructiveHypopnea = 7;
+constexpr int kCentralHypopnea    = 8;
+}  // namespace bmc_g3x_event
+
+/** Every 0xAAAE record, sorted by onset; `refused` counts the rest (0xFF fill excepted). */
+std::vector<BmcG3xEventRecord> decodeBmcG3xEvents(const uint8_t* data, size_t len,
+                                                  int* refused = nullptr);
+
+/** One therapy day as the machine summarised it in its .idx. */
+struct BmcDaySummary {
+    int session_number = 0;
+    BmcCivilSeconds sleep_day_noon = 0;
+    int blower_seconds = 0;     // usage with the blower on
+    int mask_seconds = 0;       // usage with the mask on: what its index divides by
+    int runs = 0;               // blower runs
+    int ahi_x10 = 0;            // the machine's AHI x 10, per mask-on hour
+    int data_seconds = 0;       // records of this session number on the card
+    /** The machine summarised the day but the card holds under half of its
+     *  blower time as data: reported in the notes, never turned into therapy. */
+    bool summary_only = false;
+};
+
+/** The .idx's day blocks with any usage, oldest session first. */
+std::vector<BmcDaySummary> decodeBmcG3xIndex(const uint8_t* data, size_t len);
+
+/** 2048 for a G3X data file (its first record's sync), else kBmcPacketBytes. */
+size_t bmcRecordBytes(const uint8_t* data, size_t len);
+
+/** A record's stamp, for either layout (`record_bytes` from bmcRecordBytes);
+ *  nullopt when it is not a record of that layout. */
+std::optional<BmcCivilSeconds> bmcRecordStamp(const uint8_t* record, size_t record_bytes);
 
 /** What the last parse found out about the card. */
 struct BmcNotes {
@@ -153,25 +267,47 @@ struct BmcNotes {
     int events_emitted = 0;
     int events_outside_session = 0;
     std::map<int, int> span_types;  // type -> records not emitted as events
+    BmcLayout layout = BmcLayout::Legacy;
+    /** G3X: therapy days the .idx summarises with (almost) no data on the card. */
+    int summary_only_days = 0;
 };
 
 /** A whole card read into memory: packets sorted by time, and its events. */
 struct BmcCard {
     std::string serial;
     std::string model;                  // from the .USR; empty when not read
-    std::vector<BmcPacket> packets;     // sorted, one per second
-    std::vector<BmcEventRecord> events;
+    BmcLayout layout = BmcLayout::Legacy;
+    std::vector<BmcPacket> packets;     // legacy: sorted, one per second
+    std::vector<BmcEventRecord> events; // legacy
+    std::vector<BmcG3xSecond> g3x;      // G3X: sorted by stamp and millis
+    std::vector<BmcG3xEventRecord> g3x_events;  // G3X: sorted by onset
+    std::vector<BmcDaySummary> days;    // G3X: the .idx summaries; empty without one
     std::vector<BmcSessionSpan> sessions;
     BmcNotes notes;
 };
 
 /**
  * Build a card from its raw files (in their numbered order) and its .evt.
- * Sorts, drops duplicate seconds, splits sessions.
+ * Sorts, drops duplicate seconds, splits sessions. The layout (legacy or G3X)
+ * is told by the first raw file's sync.
  */
 BmcCard buildBmcCard(const std::string& serial,
                      const std::vector<std::vector<uint8_t>>& raw_files,
                      const std::vector<uint8_t>& evt_file);
+
+/** The same, and a G3X card's .idx applied (applyBmcIndex). */
+BmcCard buildBmcCard(const std::string& serial,
+                     const std::vector<std::vector<uint8_t>>& raw_files,
+                     const std::vector<uint8_t>& evt_file,
+                     const std::vector<uint8_t>& idx_file);
+
+/**
+ * G3X: read the card's .idx into `card.days` and give each session its share of
+ * the day's mask-off time (the machine's blower-on minus mask-on seconds),
+ * placed on the seconds with no breathing in the flow. Nothing on a legacy
+ * card, or with an empty .idx.
+ */
+void applyBmcIndex(BmcCard& card, const uint8_t* idx, size_t len);
 
 /**
  * The 25 Hz samples of a stretch of a card, calibrated, one entry per sample
@@ -181,7 +317,7 @@ BmcCard buildBmcCard(const std::string& serial,
  */
 struct BmcWaveform {
     BmcCivilSeconds start = 0;
-    double sample_rate = kBmcWaveHz;
+    double sample_rate = kBmcWaveHz;   // kBmcG3xWaveHz on a G3X card
     std::vector<double> flow;      // patient flow, L/min, leak removed (+ inspiration)
     std::vector<double> pressure;  // cmH2O; empty when the model is not measured
 };
@@ -201,8 +337,9 @@ public:
     ) override;
 
     /** Keys ending in a three-digit extension are raw files, in key order; the
-     *  key ending ".evt" is the events. `session_start_str` is
-     *  "YYYYMMDD_HHMMSS", or empty for the latest session. */
+     *  key ending ".evt" is the events, ".usr" the model, ".idx" a G3X card's
+     *  index (applyBmcIndex). `session_start_str` is "YYYYMMDD_HHMMSS", or
+     *  empty for the latest session. */
     std::unique_ptr<ParsedSession> parseSessionFromBuffers(
         const std::map<std::string, std::pair<const uint8_t*, size_t>>& buffers,
         const std::string& device_id,
@@ -214,7 +351,9 @@ public:
 
     const BmcNotes& lastNotes() const { return notes_; }
 
-    /** Read a card folder: its serial-named raw files and .evt. */
+    /** Read a card folder: its serial-named raw files and .evt (and .usr). A
+     *  G3X card needs its raw files and any of .evt, .idx, .set; its .idx is
+     *  applied when there is one. */
     static std::optional<BmcCard> readCard(const std::string& dir);
 
     /** The sessions on the card in `dir`, oldest first. */

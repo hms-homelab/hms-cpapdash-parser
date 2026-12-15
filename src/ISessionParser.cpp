@@ -7,6 +7,7 @@
 
 // Cross-platform directory scanning via std::filesystem (C++17)
 #include <filesystem>
+#include <map>
 
 namespace cpapdash::parser {
 
@@ -81,6 +82,37 @@ bool isBmcUsrFilename(const std::string& filename) {
         if (std::isdigit(c)) ++digits;
     }
     return digits >= 6;
+}
+
+// A BMC / React Health Luna G3 card in the newer layout (G3X, docs/BMC_FORMAT.md)
+// has no .USR, and its serial is eleven characters. It is named by its files: a
+// serial-shaped stem (8 to 12 alphanumerics, at least six digits) with a
+// numbered data file AND its .evt, .idx or .set beside it.
+bool hasBmcG3xCardFiles(const std::vector<std::string>& filenames) {
+    std::map<std::string, int> seen;  // stem -> bit 1: numbered file, bit 2: .evt/.idx/.set
+    for (const auto& f : filenames) {
+        const std::string base = basenameOf(f);
+        const auto dot = base.find_last_of('.');
+        if (dot == std::string::npos || dot < 8 || dot > 12) continue;
+        const std::string ext = toLower(base.substr(dot + 1));
+        int digits = 0;
+        bool alnum = true;
+        for (size_t i = 0; i < dot; ++i) {
+            const auto c = static_cast<unsigned char>(base[i]);
+            if (!std::isalnum(c)) alnum = false;
+            if (std::isdigit(c)) ++digits;
+        }
+        if (!alnum || digits < 6) continue;
+        const bool numbered = ext.size() == 3 && std::isdigit(static_cast<unsigned char>(ext[0])) &&
+                              std::isdigit(static_cast<unsigned char>(ext[1])) &&
+                              std::isdigit(static_cast<unsigned char>(ext[2]));
+        const bool beside = ext == "evt" || ext == "idx" || ext == "set";
+        if (!numbered && !beside) continue;
+        int& bits = seen[base.substr(0, dot)];
+        bits |= numbered ? 1 : 2;
+        if (bits == 3) return true;
+    }
+    return false;
 }
 
 // Philips Respironics identity manifest: Properties.txt (format v2), PROP.TXT
@@ -178,6 +210,7 @@ DeviceManufacturer detectManufacturer(const std::vector<std::string>& filenames)
     if (has_sefam_ini) return DeviceManufacturer::SEFAM;
     if (has_bmc_usr) return DeviceManufacturer::BMC;
     if (has_properties) return DeviceManufacturer::PHILIPS;
+    if (hasBmcG3xCardFiles(filenames)) return DeviceManufacturer::BMC;
     if (has_resvent) return DeviceManufacturer::RESVENT;
     if (has_edf) return DeviceManufacturer::RESMED;
     return DeviceManufacturer::UNKNOWN;
@@ -214,6 +247,14 @@ DeviceManufacturer detectManufacturer(const std::string& data_dir) {
     if (hasSefamSessionFolder(data_dir, kSefamSearchDepth)) return DeviceManufacturer::SEFAM;
     if (hasMatchingFilename(data_dir, isBmcUsrFilename)) return DeviceManufacturer::BMC;
     if (hasMatchingFilename(data_dir, isPropertiesTxtFilename)) return DeviceManufacturer::PHILIPS;
+    {
+        std::vector<std::string> names;
+        std::error_code ec;
+        if (fs::is_directory(data_dir, ec))
+            for (const auto& entry : fs::directory_iterator(data_dir, ec))
+                if (entry.is_regular_file(ec)) names.push_back(entry.path().filename().string());
+        if (hasBmcG3xCardFiles(names)) return DeviceManufacturer::BMC;
+    }
     if (hasResventRecord(data_dir)) return DeviceManufacturer::RESVENT;
     if (hasSubdirCaseInsensitive(data_dir, "DATALOG") || hasFileWithExtension(data_dir, ".edf"))
         return DeviceManufacturer::RESMED;

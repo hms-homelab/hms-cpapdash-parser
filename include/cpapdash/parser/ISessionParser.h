@@ -76,6 +76,10 @@ public:
  *                    (format v2), "prop.txt" or "prop.bin" (format v3,
  *                    DreamStation 2); gated on this, not on .001/.002, which
  *                    collide with BMC's raw-data numbering
+ *   4b. BMC       -- a Luna G3 card in the newer (G3X) layout, which has no
+ *                    .usr: a stem of 8 to 12 alphanumerics with at least six
+ *                    digits that names both a ".000".."999" file and a
+ *                    ".evt", ".idx" or ".set"
  *   5. RESMED     -- "STR.edf" present, or a DATALOG subdir, or any .edf file
  *   6. else UNKNOWN
  *

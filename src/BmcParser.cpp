@@ -4,6 +4,7 @@
 // the source of every fact; this file is the reading of it.
 
 #include "cpapdash/parser/BmcParser.h"
+#include "BmcG3x.h"
 #include "cpapdash/parser/EDFParser.h"
 #include "cpapdash/parser/FlowEvents.h"
 #include "cpapdash/parser/WallClock.h"
@@ -387,10 +388,29 @@ BmcCivilSeconds bmcSleepDayNoon(BmcCivilSeconds stamp) {
 }
 
 BmcCard buildBmcCard(const std::string& serial, const std::vector<std::vector<uint8_t>>& raw_files,
+                     const std::vector<uint8_t>& evt_file,
+                     const std::vector<uint8_t>& idx_file) {
+    auto card = buildBmcCard(serial, raw_files, evt_file);
+    applyBmcIndex(card, idx_file.data(), idx_file.size());
+    return card;
+}
+
+BmcCard buildBmcCard(const std::string& serial, const std::vector<std::vector<uint8_t>>& raw_files,
                      const std::vector<uint8_t>& evt_file) {
     BmcCard card;
     card.serial = serial;
     card.notes.serial = serial;
+
+    // The layout is the first record's sync: 0xAAAD is the G3X layout.
+    for (const auto& file : raw_files) {
+        if (file.empty()) continue;
+        if (bmcRecordBytes(file.data(), file.size()) == kBmcG3xRecordBytes) {
+            for (const auto& f : raw_files) bmc_g3x::appendFile(card, f.data(), f.size());
+            bmc_g3x::finishCard(card, evt_file);
+            return card;
+        }
+        break;
+    }
 
     BmcCivilSeconds last = 0;
     bool have_last = false;
@@ -466,6 +486,8 @@ std::optional<BmcCard> BmcParser::readCard(const std::string& dir) {
     std::map<std::string, std::map<std::string, fs::path>> raw;
     std::map<std::string, fs::path> evt;
     std::map<std::string, fs::path> usr;
+    std::map<std::string, fs::path> idx;
+    std::map<std::string, fs::path> set;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         if (!entry.is_regular_file(ec)) continue;
         const std::string ext = toLower(entry.path().extension().string());
@@ -473,6 +495,36 @@ std::optional<BmcCard> BmcParser::readCard(const std::string& dir) {
         if (isRawExtension(ext)) raw[stem][ext] = entry.path();
         else if (ext == ".evt") evt[stem] = entry.path();
         else if (ext == ".usr") usr[stem] = entry.path();
+        else if (ext == ".idx") idx[stem] = entry.path();
+        else if (ext == ".set") set[stem] = entry.path();
+    }
+
+    // G3X: the first record's sync says so. Its files are 64 MiB each, so they
+    // are decoded one at a time rather than all held at once. A G3X card is
+    // its data files with any of its .evt, .idx or .set beside them.
+    for (const auto& [stem, files] : raw) {
+        uint8_t head[2] = {0, 0};
+        {
+            std::ifstream in(files.begin()->second, std::ios::binary);
+            in.read(reinterpret_cast<char*>(head), 2);
+            if (in.gcount() != 2) continue;
+        }
+        if (static_cast<uint16_t>(head[0] | (head[1] << 8)) != kBmcG3xSync) continue;
+        const auto e = evt.find(stem);
+        const auto x = idx.find(stem);
+        if (e == evt.end() && x == idx.end() && !set.count(stem)) continue;
+        BmcCard card;
+        card.serial = stem;
+        for (const auto& [ext, path] : files) {
+            const auto bytes = readFile(path);
+            bmc_g3x::appendFile(card, bytes.data(), bytes.size());
+        }
+        bmc_g3x::finishCard(card, e == evt.end() ? std::vector<uint8_t>{} : readFile(e->second));
+        if (x != idx.end()) {
+            const auto bytes = readFile(x->second);
+            applyBmcIndex(card, bytes.data(), bytes.size());
+        }
+        return card;
     }
 
     for (const auto& [stem, files] : raw) {
@@ -505,6 +557,8 @@ std::unique_ptr<ParsedSession> BmcParser::sessionFromCard(const BmcCard& card,
                                                           const std::string& device_id,
                                                           const std::string& device_name,
                                                           BmcNotes* notes, bool flow_apneas) {
+    if (card.layout == BmcLayout::G3X)
+        return bmc_g3x::sessionFromCard(card, span, device_id, device_name, notes, flow_apneas);
     auto session = std::make_unique<ParsedSession>();
     session->device_id = device_id;
     session->device_name = device_name;
@@ -730,6 +784,7 @@ std::unique_ptr<ParsedSession> BmcParser::sessionFromCard(const BmcCard& card,
 
 std::vector<SleepEvent> BmcParser::flowApneas(const BmcCard& card, const BmcSessionSpan& span,
                                               FlowEventStats* stats) {
+    if (card.layout == BmcLayout::G3X) return bmc_g3x::flowApneas(card, span, stats);
     const SessionWave wave = sessionWave(card, span);
     const auto breaths = measuredBreaths(wave);
 
@@ -761,6 +816,7 @@ std::vector<SleepEvent> BmcParser::flowApneas(const BmcCard& card, const BmcSess
 }
 
 BmcWaveform BmcParser::waveform(const BmcCard& card, BmcCivilSeconds from, BmcCivilSeconds to) {
+    if (card.layout == BmcLayout::G3X) return bmc_g3x::waveform(card, from, to);
     BmcWaveform out;
     out.start = from;
     if (to <= from) return out;
@@ -827,6 +883,7 @@ std::unique_ptr<ParsedSession> BmcParser::parseSessionFromBuffers(
     const std::string& session_start_str) {
     std::vector<std::vector<uint8_t>> raws;
     std::vector<uint8_t> evt;
+    std::vector<uint8_t> idx;
     std::string serial;
     std::string model;
     for (const auto& [key, buf] : buffers) {  // std::map: keys in order, so .000 before .001
@@ -844,13 +901,15 @@ std::unique_ptr<ParsedSession> BmcParser::parseSessionFromBuffers(
             evt.assign(buf.first, buf.first + buf.second);
         } else if (ext == ".usr") {
             model = bmcModelFromUsr(buf.first, buf.second);
+        } else if (ext == ".idx") {
+            idx.assign(buf.first, buf.first + buf.second);
         }
     }
     if (raws.empty()) {
         notes_ = BmcNotes{};
         return nullptr;
     }
-    auto card = buildBmcCard(serial, raws, evt);
+    auto card = buildBmcCard(serial, raws, evt, idx);
     card.model = model;
     return pick(std::move(card), civilFromHint(session_start_str), device_id, device_name);
 }

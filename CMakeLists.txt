@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(cpapdash_parser VERSION 12.13.0 LANGUAGES CXX)
+project(cpapdash_parser VERSION 12.14.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -108,7 +108,7 @@ endif()
 option(CPAPDASH_PARSER_WITH_BMC "Build BMC / React Health Luna parser" OFF)
 
 if(CPAPDASH_PARSER_WITH_BMC)
-    target_sources(cpapdash_parser PRIVATE src/BmcParser.cpp)
+    target_sources(cpapdash_parser PRIVATE src/BmcParser.cpp src/BmcG3x.cpp)
     target_compile_definitions(cpapdash_parser PUBLIC CPAPDASH_WITH_BMC=1)
 endif()
 
@@ -184,6 +184,7 @@ if(CPAPDASH_PARSER_BUILD_TESTS AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURC
     endif()
     if(CPAPDASH_PARSER_WITH_BMC)
         list(APPEND TEST_SOURCES tests/test_bmc.cpp)
+        list(APPEND TEST_SOURCES tests/test_bmc_g3x.cpp)
     endif()
     if(CPAPDASH_PARSER_WITH_PDAT_STREAM)
         list(APPEND TEST_SOURCES tests/test_prisma_pdat_stream.cpp)
