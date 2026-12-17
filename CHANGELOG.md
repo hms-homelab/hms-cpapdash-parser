@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **A whole AirSense 10 STR can be built from nights** (`writeResMedAirSense10STR`): for a machine whose own STR was never received, one daily record per day of a range in the AirSense 10's layout (81 signals, 198-byte records from noon, the machine named by SRN/MID/VID as its card would), each day with nights filled through `writeResMedSTRRecord()` and every other day the machine's day-off record (every sample -1, the Date, the Crc16). A one-record STR is valid. The layout matches an AirSense 10 AutoSet's own header field for field (only the number formatting differs) and its file size exactly. Six host tests: layout and size, figures read back by `parseSTRFromBuffer`, the day between read as no therapy, each record's Date and Crc16, one record, an empty range.
+
 ## [12.15.0] - 2026-12-17
 
 ### A Philips night keeps its machine statistics without a waveform

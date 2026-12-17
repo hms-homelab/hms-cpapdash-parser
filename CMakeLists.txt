@@ -167,6 +167,7 @@ if(CPAPDASH_PARSER_BUILD_TESTS AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURC
         tests/test_edf_record_count.cpp
         tests/test_edf_writer.cpp
         tests/test_str_record_writer.cpp
+        tests/test_str_whole_writer.cpp
         tests/test_flow_events.cpp
         tests/test_wall_clock.cpp
         tests/test_resvent.cpp

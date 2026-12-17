@@ -402,4 +402,165 @@ std::vector<uint8_t> writeResMedSTRRecord(const uint8_t* str, size_t len,
     return rec;
 }
 
+namespace {
+
+struct STRSig {
+    const char* label;
+    const char* dim;
+    double      pmin, pmax;
+    int         dmin, dmax, spr;
+};
+
+// An AirSense 10's STR.edf signals, in the machine's order, as its own header
+// carries them (read from an AirSense 10 AutoSet's card, MID=36 VID=39).
+const std::vector<STRSig>& airSense10STRLayout() {
+    static const std::vector<STRSig> l = {
+        {"Date", "", 0, 24836, 0, 24836, 1},
+        {"MaskOn", "min.", 0, 1440, 0, 1440, 10},
+        {"MaskOff", "min.", 0, 1440, 0, 1440, 10},
+        {"MaskEvents", "", 0, 255, 0, 255, 1},
+        {"Duration", "min.", 0, 1440, 0, 1440, 1},
+        {"OnDuration", "min.", 0, 1440, 0, 1440, 1},
+        {"PatientHours", "hrs", 0, 65534, 0, 65534, 1},
+        {"Mode", "", 0, 16, 0, 16, 1},
+        {"S.RampEnable", "", 0, 16, 0, 16, 1},
+        {"S.RampTime", "min.", 5, 45, 5, 45, 1},
+        {"S.C.StartPress", "cmH2O", 4, 20, 200, 1000, 1},
+        {"S.C.Press", "cmH2O", 4, 20, 200, 1000, 1},
+        {"S.EPR.ClinEnable", "", 0, 16, 0, 16, 1},
+        {"S.EPR.EPREnable", "", 0, 16, 0, 16, 1},
+        {"S.EPR.Level", "cmH2O", 1, 3, 50, 150, 1},
+        {"S.EPR.EPRType", "", 0, 16, 0, 16, 1},
+        {"S.AS.Comfort", "", 0, 16, 0, 16, 1},
+        {"S.AS.StartPress", "cmH2O", 4, 20, 200, 1000, 1},
+        {"S.AS.MaxPress", "cmH2O", 4, 20, 200, 1000, 1},
+        {"S.AS.MinPress", "cmH2O", 4, 20, 200, 1000, 1},
+        {"S.SmartStart", "", 0, 16, 0, 16, 1},
+        {"S.PtAccess", "", 0, 16, 0, 16, 1},
+        {"S.ABFilter", "", 0, 16, 0, 16, 1},
+        {"S.Mask", "", 0, 16, 0, 16, 1},
+        {"S.Tube", "", 0, 16, 0, 16, 1},
+        {"S.ClimateControl", "", 0, 16, 0, 16, 1},
+        {"S.HumEnable", "", 0, 16, 0, 16, 1},
+        {"S.HumLevel", "", 1, 8, 1, 8, 1},
+        {"S.TempEnable", "", 0, 16, 0, 16, 1},
+        {"S.Temp", "\xC2\xB0" "C", 16, 30, 160, 300, 1},
+        {"HeatedTube", "", 0, 16, 0, 16, 1},
+        {"Humidifier", "", 0, 16, 0, 16, 1},
+        {"BlowPress.95", "cmH2O", 0, 45, 0, 2250, 1},
+        {"BlowPress.5", "cmH2O", 0, 45, 0, 2250, 1},
+        {"Flow.95", "L/s", 0, 3, 0, 1500, 1},
+        {"Flow.5", "L/s", 0, 3, 0, 1500, 1},
+        {"BlowFlow.50", "L/min", 0, 250, 0, 25000, 1},
+        {"AmbHumidity.50", "mg/L", 0, 100, 0, 100, 1},
+        {"HumTemp.50", "\xC2\xB0" "C", 0, 95, 0, 950, 1},
+        {"HTubeTemp.50", "\xC2\xB0" "C", 0, 40, 0, 400, 1},
+        {"HTubePow.50", "", 0, 100, 0, 100, 1},
+        {"HumPow.50", "", 0, 100, 0, 100, 1},
+        {"SpO2.50", "%", 0, 100, 0, 100, 1},
+        {"SpO2.95", "%", 0, 100, 0, 100, 1},
+        {"SpO2.Max", "%", 0, 100, 0, 100, 1},
+        {"SpO2Thresh", "min.", 0, 1440, 0, 1440, 1},
+        {"MaskPress.50", "cmH2O", 0, 30, 0, 1500, 1},
+        {"MaskPress.95", "cmH2O", 0, 30, 0, 1500, 1},
+        {"MaskPress.Max", "cmH2O", 0, 30, 0, 1500, 1},
+        {"TgtIPAP.50", "cmH2O", 0, 30, 0, 1500, 1},
+        {"TgtIPAP.95", "cmH2O", 0, 30, 0, 1500, 1},
+        {"TgtIPAP.Max", "cmH2O", 0, 30, 0, 1500, 1},
+        {"TgtEPAP.50", "cmH2O", 0, 30, 0, 1500, 1},
+        {"TgtEPAP.95", "cmH2O", 0, 30, 0, 1500, 1},
+        {"TgtEPAP.Max", "cmH2O", 0, 30, 0, 1500, 1},
+        {"Leak.50", "L/s", 0, 2, 0, 100, 1},
+        {"Leak.95", "L/s", 0, 2, 0, 100, 1},
+        {"Leak.70", "L/s", 0, 2, 0, 100, 1},
+        {"Leak.Max", "L/s", 0, 2, 0, 100, 1},
+        {"MinVent.50", "L/min", 0, 30, 0, 240, 1},
+        {"MinVent.95", "L/min", 0, 30, 0, 240, 1},
+        {"MinVent.Max", "L/min", 0, 30, 0, 240, 1},
+        {"RespRate.50", "bpm", 0, 50, 0, 250, 1},
+        {"RespRate.95", "bpm", 0, 50, 0, 250, 1},
+        {"RespRate.Max", "bpm", 0, 50, 0, 250, 1},
+        {"TidVol.50", "L", 0, 4, 0, 200, 1},
+        {"TidVol.95", "L", 0, 4, 0, 200, 1},
+        {"TidVol.Max", "L", 0, 4, 0, 200, 1},
+        {"AHI", "", 0, 240, 0, 2400, 1},
+        {"HI", "", 0, 240, 0, 2400, 1},
+        {"AI", "", 0, 240, 0, 2400, 1},
+        {"OAI", "", 0, 240, 0, 2400, 1},
+        {"CAI", "", 0, 240, 0, 2400, 1},
+        {"UAI", "", 0, 240, 0, 2400, 1},
+        {"RIN", "", 0, 240, 0, 2400, 1},
+        {"CSR", "", 0, 1440, 0, 1440, 1},
+        {"Fault.Device", "", 0, 16, 0, 16, 1},
+        {"Fault.Alarm", "", 0, 16, 0, 16, 1},
+        {"Fault.Humidifier", "", 0, 16, 0, 16, 1},
+        {"Fault.HeatedTube", "", 0, 16, 0, 16, 1},
+        {"Crc16", "", -32768, 32767, -32768, 32767, 1},
+    };
+    return l;
+}
+
+// Days since 1970-01-01 to a civil date (Howard Hinnant's days_from_civil
+// inverse), with no host time zone involved.
+WallClock noonOfDay(long long z) {
+    z += 719468;
+    const long long era = (z >= 0 ? z : z - 146096) / 146097;
+    const long long doe = z - era * 146097;
+    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const long long mp  = (5 * doy + 2) / 153;
+    const int d = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
+    const int m = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
+    const int y = static_cast<int>(yoe + era * 400 + (m <= 2 ? 1 : 0));
+    return WallClock{y, m, d, 12, 0, 0};
+}
+
+}  // namespace
+
+std::vector<uint8_t> writeResMedAirSense10STR(const ResMedSTRFile& file) {
+    if (file.serial.empty() || file.last_day < file.first_day) return {};
+    const long long n = file.last_day - file.first_day + 1;
+
+    // The frame: header and every record as the day-off record (all -1).
+    EDFWriteSpec spec;
+    spec.start           = noonOfDay(file.first_day);
+    spec.recording       = resmedRecordingField(spec.start, file.serial, file.model_id, file.vid);
+    spec.record_duration = 86400.0;
+    size_t record_bytes  = 0;
+    for (const auto& s : airSense10STRLayout()) {
+        EDFWriteSignal w;
+        w.label = s.label;
+        w.phys_dim = s.dim;
+        w.phys_min = s.pmin;
+        w.phys_max = s.pmax;
+        w.dig_min = s.dmin;
+        w.dig_max = s.dmax;
+        w.samples_per_record = s.spr;
+        w.has_null_digital = true;
+        w.null_digital     = -1;
+        w.samples.assign(static_cast<size_t>(n * s.spr), std::nan(""));
+        record_bytes += static_cast<size_t>(s.spr) * 2;
+        spec.signals.push_back(std::move(w));
+    }
+    std::vector<uint8_t> str = writeEDF(spec);
+    if (str.empty()) return {};
+    const size_t header = 256 * (spec.signals.size() + 1);
+    if (str.size() != header + static_cast<size_t>(n) * record_bytes) return {};
+
+    // Each day: its own values when we have them, else the day-off record.
+    // Either way the Date and the Crc16 are the machine's.
+    std::vector<const STRDayValues*> by_day(static_cast<size_t>(n), nullptr);
+    for (const auto& d : file.days)
+        if (d.day >= file.first_day && d.day <= file.last_day)
+            by_day[static_cast<size_t>(d.day - file.first_day)] = &d.values;
+    static const STRDayValues kDayOff;
+    for (long long k = 0; k < n; k++) {
+        const STRDayValues& v = by_day[static_cast<size_t>(k)] ? *by_day[static_cast<size_t>(k)] : kDayOff;
+        const auto rec = writeResMedSTRRecord(str.data(), str.size(), {}, file.first_day + k, v);
+        if (rec.size() != record_bytes) return {};
+        std::copy(rec.begin(), rec.end(), str.begin() + static_cast<long>(header + static_cast<size_t>(k) * record_bytes));
+    }
+    return str;
+}
+
 }  // namespace cpapdash::parser

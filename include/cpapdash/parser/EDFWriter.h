@@ -200,4 +200,28 @@ std::vector<uint8_t> writeResMedSTRRecord(const uint8_t* str, size_t len,
                                           const std::vector<uint8_t>& base, long long day,
                                           const STRDayValues& values);
 
+/// A whole STR for a machine whose own STR was never received, built from
+/// what is held of its nights. The layout is an AirSense 10's (81
+/// signals, the labels, units, ranges and samples per record the machine's own
+/// header carries, 198-byte daily records starting at noon). One record per
+/// day from `first_day` to `last_day` (days since 1970-01-01, inclusive): a day
+/// in `days` is written with writeResMedSTRRecord() from its values, every
+/// other day as the machine writes a day it was not used (every sample -1, the
+/// Date, the Crc16). The recording field names the machine (SRN, MID, VID) as
+/// its card would. A day outside the range is ignored. Empty when the range is
+/// empty or the serial is.
+struct ResMedSTRDay {
+    long long    day = 0;     // days since 1970-01-01
+    STRDayValues values;
+};
+struct ResMedSTRFile {
+    std::string serial;
+    int         model_id = 36;   // MID=; an AirSense 10 AutoSet is 36
+    int         vid      = 39;   // VID=
+    long long   first_day = 0;
+    long long   last_day  = -1;
+    std::vector<ResMedSTRDay> days;
+};
+std::vector<uint8_t> writeResMedAirSense10STR(const ResMedSTRFile& file);
+
 }  // namespace cpapdash::parser
