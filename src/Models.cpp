@@ -321,6 +321,38 @@ void ParsedSession::calculateMetrics() {
             metrics->avg_mask_pressure = mean_of(native_samples.mask);
     }
 
+    // ===== TOTAL LEAK, AND THE MACHINE'S OWN STATISTICS =====
+    // Total leak from the per-minute rows where they carry it (a Philips card
+    // with its waveform, a BMC); otherwise from the machine's statistics samples.
+    // The therapy pressure from those samples only when nothing above gave one:
+    // a Philips night read over Bluetooth has no waveform and no PLD, and its
+    // two-minute statistics are the only pressure it has (nights SDD-006 D2).
+    {
+        std::vector<double> total_leak_vals, stat_press_vals;
+        for (const auto& row : breathing_summary)
+            if (row.total_leak.has_value()) total_leak_vals.push_back(*row.total_leak);
+        const bool leak_from_rows = !total_leak_vals.empty();
+        for (const auto& s : machine_stats) {
+            if (!leak_from_rows && s.total_leak.has_value()) total_leak_vals.push_back(*s.total_leak);
+            if (s.pressure.has_value()) stat_press_vals.push_back(*s.pressure);
+        }
+        if (!total_leak_vals.empty()) {
+            metrics->avg_total_leak = std::accumulate(total_leak_vals.begin(), total_leak_vals.end(), 0.0) /
+                                      static_cast<double>(total_leak_vals.size());
+            metrics->max_total_leak = *std::max_element(total_leak_vals.begin(), total_leak_vals.end());
+            metrics->total_leak_p95 = calculatePercentileHelper(total_leak_vals, 95.0);
+            metrics->total_leak_p50 = calculatePercentileHelper(total_leak_vals, 50.0);
+        }
+        if (!metrics->avg_therapy_pressure.has_value() && !stat_press_vals.empty()) {
+            metrics->avg_therapy_pressure = std::accumulate(stat_press_vals.begin(), stat_press_vals.end(), 0.0) /
+                                            static_cast<double>(stat_press_vals.size());
+            metrics->min_therapy_pressure = *std::min_element(stat_press_vals.begin(), stat_press_vals.end());
+            metrics->max_therapy_pressure = *std::max_element(stat_press_vals.begin(), stat_press_vals.end());
+            metrics->therapy_pressure_p95 = calculatePercentileHelper(stat_press_vals, 95.0);
+            metrics->therapy_pressure_p50 = calculatePercentileHelper(stat_press_vals, 50.0);
+        }
+    }
+
     // A Philips night's breathing comes from its flow alone: take it over the
     // breaths, as OSCAR does, not over minute means.
     if (manufacturer == DeviceManufacturer::PHILIPS) applyBreathMetrics();

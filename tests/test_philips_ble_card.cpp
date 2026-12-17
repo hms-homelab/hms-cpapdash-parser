@@ -525,4 +525,56 @@ TEST(PhilipsBleCard, WrittenAtAndPropConstantsAreTheCallers) {
               Ds2CardWriter::buildLogSeq(0, 0, 7, 0, o.bookmarks));
 }
 
+// ── The machine's statistics without a waveform (nights SDD-006 D2) ─────────
+//
+// 256's events file opens with one code 0x11 sample at T0+120: total leak 20,
+// snore 0, EPAP 50 ticks = 5.0 cmH2O. A read over Bluetooth brings no .B05, so
+// there is no minute row to fold it into; it must still reach the session.
+
+TEST(PhilipsBleCard, DirectPathKeepsTheMachineStatistics) {
+    PhilipsParseWarnings w;
+    auto direct = parseDs2BleRecords(syntheticRecords(), kIdentity, "dev", "", &w);
+    ASSERT_EQ(direct.size(), 3u);
+    const auto& s = *direct.front();   // 256
+    EXPECT_TRUE(s.breathing_summary.empty());
+    ASSERT_EQ(s.machine_stats.size(), 1u);
+    EXPECT_EQ(secs(s.machine_stats[0].timestamp), T0 + 120);
+    EXPECT_DOUBLE_EQ(*s.machine_stats[0].total_leak, 20.0);
+    EXPECT_DOUBLE_EQ(*s.machine_stats[0].pressure, 5.0);
+
+    const auto& m = *s.metrics;
+    ASSERT_TRUE(m.avg_therapy_pressure.has_value());
+    EXPECT_DOUBLE_EQ(*m.avg_therapy_pressure, 5.0);
+    EXPECT_DOUBLE_EQ(*m.therapy_pressure_p95, 5.0);
+    ASSERT_TRUE(m.avg_total_leak.has_value());
+    EXPECT_DOUBLE_EQ(*m.avg_total_leak, 20.0);
+    EXPECT_DOUBLE_EQ(*m.total_leak_p95, 20.0);
+    // Total leak is never the unintentional leak.
+    EXPECT_FALSE(m.avg_leak_rate.has_value());
+    EXPECT_FALSE(m.leak_p95.has_value());
+}
+
+TEST(PhilipsBleCard, NoStatisticsNoPressureAndNoTotalLeak) {
+    PhilipsParseWarnings w;
+    auto direct = parseDs2BleRecords(syntheticRecords(), kIdentity, "dev", "", &w);
+    ASSERT_EQ(direct.size(), 3u);
+    const auto& s = *direct[1];   // 257: events, no 0x11
+    EXPECT_TRUE(s.machine_stats.empty());
+    EXPECT_FALSE(s.metrics->avg_therapy_pressure.has_value());
+    EXPECT_FALSE(s.metrics->avg_total_leak.has_value());
+}
+
+TEST(PhilipsBleCard, StatisticsSurviveARecalculation) {
+    // A caller that merges sessions and recalculates (cpapdash-nights does)
+    // gets the same figures back from the session's own samples.
+    PhilipsParseWarnings w;
+    auto direct = parseDs2BleRecords(syntheticRecords(), kIdentity, "dev", "", &w);
+    auto& s = *direct.front();
+    s.metrics.reset();
+    s.calculateMetrics();
+    ASSERT_TRUE(s.metrics->avg_therapy_pressure.has_value());
+    EXPECT_DOUBLE_EQ(*s.metrics->avg_therapy_pressure, 5.0);
+    EXPECT_DOUBLE_EQ(*s.metrics->avg_total_leak, 20.0);
+}
+
 #endif // CPAPDASH_WITH_PHILIPS

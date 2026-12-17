@@ -592,6 +592,13 @@ std::unique_ptr<ParsedSession> PhilipsParser::sessionFromChunks(
 
     if (!session->session_start.has_value()) return nullptr;
 
+    // The statistics stay on the session either way: with no waveform (a read
+    // over Bluetooth brings none) the fold below has no minute to put them in,
+    // and they would be lost (nights SDD-006 D2).
+    session->machine_stats.reserve(stats.size());
+    for (const auto& s : stats)
+        session->machine_stats.push_back({s.timestamp, s.total_leak, s.epap, s.snore});
+
     // Fold machine-graphed stats (total leak / snore / EPAP, .002 code 0x11)
     // into the per-minute summaries, same precedent as the ResMed PLD overwrite.
     if (!stats.empty() && !session->breathing_summary.empty()) {

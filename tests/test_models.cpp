@@ -167,6 +167,51 @@ TEST(ModelsTest, CalculateMetricsWithBreathingSummaries) {
     EXPECT_NEAR(m.avg_leak_rate.value(), 3.0, 0.01);
 }
 
+// nights SDD-006 D2: the machine's statistics samples give the therapy pressure
+// and the total leak only when the minute rows give none.
+TEST(ModelsTest, MachineStatsFillWhatTheRowsDoNotGive) {
+    ParsedSession session;
+    session.duration_seconds = 360;
+    const auto now = std::chrono::system_clock::now();
+    session.machine_stats = {{now, 20.0, 6.0, 0.0},
+                             {now + std::chrono::minutes(2), 30.0, 8.0, 1.0},
+                             {now + std::chrono::minutes(4), std::nullopt, std::nullopt, 0.0}};
+    session.calculateMetrics();
+    const auto& m = *session.metrics;
+    EXPECT_NEAR(*m.avg_therapy_pressure, 7.0, 0.01);
+    EXPECT_NEAR(*m.min_therapy_pressure, 6.0, 0.01);
+    EXPECT_NEAR(*m.max_therapy_pressure, 8.0, 0.01);
+    EXPECT_NEAR(*m.avg_total_leak, 25.0, 0.01);
+    EXPECT_NEAR(*m.max_total_leak, 30.0, 0.01);
+    EXPECT_FALSE(m.avg_leak_rate.has_value());
+    EXPECT_FALSE(m.avg_pressure.has_value());
+}
+
+TEST(ModelsTest, MinuteRowsWinOverMachineStats) {
+    ParsedSession session;
+    session.duration_seconds = 180;
+    const auto now = std::chrono::system_clock::now();
+    for (int i = 0; i < 3; ++i) {
+        BreathingSummary bs(now + std::chrono::minutes(i));
+        bs.therapy_pressure = 10.0;
+        bs.total_leak = 40.0;
+        session.breathing_summary.push_back(bs);
+    }
+    session.machine_stats = {{now, 20.0, 6.0, 0.0}};
+    session.calculateMetrics();
+    const auto& m = *session.metrics;
+    EXPECT_NEAR(*m.avg_therapy_pressure, 10.0, 0.01);
+    EXPECT_NEAR(*m.avg_total_leak, 40.0, 0.01);
+}
+
+TEST(ModelsTest, NoStatsNoRowsNoPressureOrTotalLeak) {
+    ParsedSession session;
+    session.duration_seconds = 60;
+    session.calculateMetrics();
+    EXPECT_FALSE(session.metrics->avg_therapy_pressure.has_value());
+    EXPECT_FALSE(session.metrics->avg_total_leak.has_value());
+}
+
 TEST(ModelsTest, CalculateMetricsWithVitals) {
     ParsedSession session;
     session.duration_seconds = 60;

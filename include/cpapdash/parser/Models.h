@@ -281,6 +281,14 @@ struct SessionMetrics {
     std::optional<double> leak_p95;               // 95th percentile L/min
     std::optional<double> leak_p50;               // Median L/min
 
+    // TOTAL leak, the mask's vent flow included (BreathingSummary::total_leak,
+    // or a Philips machine's own two-minute statistics, MachineStatSample). Never
+    // folded into the leak_* figures above, which are the UNINTENTIONAL leak.
+    std::optional<double> avg_total_leak;         // L/min
+    std::optional<double> max_total_leak;         // L/min
+    std::optional<double> total_leak_p95;         // 95th percentile L/min
+    std::optional<double> total_leak_p50;         // Median L/min
+
     // ===== FLOW METRICS =====
     std::optional<double> avg_flow_rate;          // L/min
     std::optional<double> max_flow_rate;          // L/min
@@ -355,6 +363,20 @@ struct DeviceSettings {
     std::optional<int> tube_temp;           // 0-5 (heated tube)
     std::optional<int> mask_type;           // 0=Pillows, 1=Nasal, 2=FullFace
     std::optional<int> hose_diameter;       // mm (22, 15, 12)
+};
+
+/**
+ * One of the machine's own statistics samples: a Philips machine writes one
+ * every two minutes in its events file (.002/.B02 code 0x11): total leak, snore
+ * count and the delivered pressure (EPAP). Kept on the session whether or not
+ * a waveform came, so a night read over Bluetooth (events, no .B05) still has
+ * its pressure and total leak (cpapdash-nights SDD-006 D2).
+ */
+struct MachineStatSample {
+    std::chrono::system_clock::time_point timestamp;
+    std::optional<double> total_leak;   // L/min, TOTAL (vent flow included)
+    std::optional<double> pressure;     // cmH2O, delivered (Philips EPAP)
+    std::optional<double> snore;        // count in the two minutes
 };
 
 /**
@@ -442,6 +464,10 @@ struct ParsedSession {
     std::vector<SleepEvent> computed_events;
     std::vector<VitalSample> vitals;
     std::vector<BreathingSummary> breathing_summary;
+    // The machine's own statistics samples (MachineStatSample), in time order.
+    // calculateMetrics takes the therapy pressure and the total leak from them
+    // when the per-minute rows carry none. Whoever merges sessions merges these.
+    std::vector<MachineStatSample> machine_stats;
     std::vector<DesatEvent> desaturations;  // SpO2 desats (kept out of events/AHI)
     std::vector<Breath> breaths;            // breath-by-breath detail (empty if no raw flow)
 
