@@ -1,5 +1,21 @@
 # Changelog
 
+## [12.15.0] - 2026-12-17
+
+### A Philips night keeps its machine statistics without a waveform
+
+A Philips machine writes a statistics sample every two minutes in its events
+file (`.002`/`.B02` code 0x11): total leak, snore count and the delivered
+pressure. They were folded only into the per-minute rows built from the
+waveform, so a DreamStation 2 night read over Bluetooth (events, no `.B05`)
+lost them and had no pressure. They now stay on the session
+(`ParsedSession::machine_stats`, `MachineStatSample`), whoever merges sessions
+merges them, and `calculateMetrics` takes the therapy pressure from them when
+no row gives one. The night's TOTAL leak is new
+(`avg_total_leak`, `max_total_leak`, `total_leak_p50`, `total_leak_p95`), from
+the rows' `total_leak` or, failing those, the samples. Total leak never
+becomes the unintentional leak (`leak_*`).
+
 ## [12.14.0] - 2026-12-14
 
 ### A Luna G3 card in the newer layout (G3X, firmware G3-2.11.x) is read
