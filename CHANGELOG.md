@@ -1,5 +1,21 @@
 # Changelog
 
+## [12.16.0] - 2026-12-18
+
+### A Sefam S.Box night has its hypopneas and every apnea, and an AHI
+
+Checked against the machine's own events as OSCAR 2.2.0 reports them on the
+donor card (the unmodified program run on the card; its source not read; 241
+sessions, hms-cpap#247). The DET bitfield's bit 4 is the hypopnea flag, one
+hypopnea per run, obstructive when bit 7 covers at least 5% of the run and
+central otherwise (the class in the event's details: the parser has one
+HYPOPNEA type). Bit 2 marks an apnea's onset, mostly under a second: every mark
+is an apnea now (marks under 2 s apart are one), where only runs of 10 s or
+more counted. Apneas stay unclassified. The index is an AHI (`IndexKind::AHI`,
+was `Ungraded`). On the donor card: 984 apneas and 2,714 hypopneas (OSCAR 876
+and 2,708), AHI 6.35 against OSCAR's 6.15; before, 94 apneas and no
+hypopneas. `sefam_probe` prints the card's events by kind.
+
 ## [12.15.0] - 2026-12-17
 
 ### A Philips night keeps its machine statistics without a waveform
