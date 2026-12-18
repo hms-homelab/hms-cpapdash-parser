@@ -76,6 +76,8 @@ int main(int argc, char** argv) {
     size_t parsed = 0, refused = 0, blocks = 0, bad = 0;
     std::map<int, double> bit_share_total;
     size_t bit_share_n = 0;
+    std::map<std::string, size_t> event_total;
+    double hours_total = 0;
 
     for (const auto& [dir, stem] : sessions) {
         SefamParser parser;
@@ -109,6 +111,11 @@ int main(int argc, char** argv) {
         for (const auto& [bit, share] : notes.det_bit_share) bit_share_total[bit] += share;
         if (!notes.det_bit_share.empty()) ++bit_share_n;
 
+        // The events the parser reads, by type and details, for the whole card
+        // (compared with OSCAR 2.2.0's counts, hms-cpap#247).
+        for (const auto& e : s->events) ++event_total[e.details.value_or("?")];
+        hours_total += s->duration_seconds.value_or(0) / 3600.0;
+
         std::string note;
         if (!s->breaths.empty()) {
             double rr = 0; int n = 0;
@@ -139,8 +146,17 @@ int main(int argc, char** argv) {
                 sessions.size(), parsed, refused);
     std::printf("%zu blocks, %zu failing checksums\n", blocks, bad);
 
+    size_t events_n = 0;
+    std::printf("\nEvents read (%.1f h):\n", hours_total);
+    for (const auto& [what, n] : event_total) {
+        std::printf("  %6zu  %s\n", n, what.c_str());
+        events_n += n;
+    }
+    if (hours_total > 0)
+        std::printf("  %6zu  in all, %.2f an hour\n", events_n, events_n / hours_total);
+
     if (bit_share_n) {
-        std::printf("\nDET bits, mean share of a recording (meanings unknown):\n");
+        std::printf("\nDET bits, mean share of a recording (2 apnea onset, 4 hypopnea, 7 obstructive):\n");
         for (const auto& [bit, total] : bit_share_total)
             std::printf("  bit %d (0x%02x): %5.2f%%\n", bit, 1 << bit,
                         100.0 * total / bit_share_n);

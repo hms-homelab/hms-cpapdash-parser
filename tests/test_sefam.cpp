@@ -209,9 +209,10 @@ TEST(SefamParse, LeakIsAlsoKeptAtTheRateTheMachineWroteIt) {
     EXPECT_EQ(s->native_samples.leak.size(), 120u);
 }
 
-// DET is a bitfield of concurrent flags, and bit 2 is the apnea flag -- the only
-// bit whose long runs coincide with the airflow actually stopping, established
-// on the donor card (SefamParser_Events.cpp).
+// DET bit 2 marks an apnea's onset (SefamParser_Events.cpp: compared with OSCAR
+// 2.2.0's reading of the donor card, hms-cpap#247). Every run is one, however
+// short: the old ten-second floor kept 94 of the card's runs, 10 of them near
+// one of the machine's 876 apneas.
 TEST(SefamParse, ApneasComeFromDetBitTwo) {
     const auto dir = fixturePath(kCardSession);
     ASSERT_FALSE(dir.empty());
@@ -220,16 +221,11 @@ TEST(SefamParse, ApneasComeFromDetBitTwo) {
     auto s = parser.parseSession(dir, "dev-1", "");
     ASSERT_NE(s, nullptr);
 
-    // Two runs long enough to count, and a 2 s burst that is not an event: bit 2
-    // fires in sub-second bursts as well, and the ten-second floor is what
-    // separates a detection from an apnea.
-    ASSERT_EQ(s->events.size(), 2u);
+    // The fixture's three bit-2 runs: 14 s, 11 s and a 2 s burst.
+    ASSERT_EQ(s->events.size(), 3u);
     EXPECT_TRUE(s->has_events);
-    EXPECT_NEAR(s->events[0].duration_seconds, 14.0, 0.1);
-    EXPECT_NEAR(s->events[1].duration_seconds, 11.0, 0.1);
 
-    // APNEA, never OBSTRUCTIVE or CENTRAL: that airflow stopped is measured,
-    // the mechanism is not.
+    // APNEA, never OBSTRUCTIVE or CENTRAL: no DET bit tells them apart.
     for (const auto& e : s->events) {
         EXPECT_EQ(e.event_type, EventType::APNEA);
         ASSERT_TRUE(e.details.has_value());
@@ -237,10 +233,8 @@ TEST(SefamParse, ApneasComeFromDetBitTwo) {
     }
 }
 
-// The index that comes out is an APNEA index, not an AHI: no hypopneas are
-// detected, because the only candidate bit does not meet the criterion. A
-// consumer must not grade this against AHI severity thresholds.
-TEST(SefamParse, TheIndexIsApneaOnly) {
+// Apneas and the machine's hypopneas: an AHI, graded like any machine's.
+TEST(SefamParse, TheIndexIsAnAhi) {
     const auto dir = fixturePath(kCardSession);
     ASSERT_FALSE(dir.empty());
 
@@ -249,14 +243,84 @@ TEST(SefamParse, TheIndexIsApneaOnly) {
     ASSERT_NE(s, nullptr);
     ASSERT_TRUE(s->metrics.has_value());
 
-    EXPECT_EQ(s->metrics->total_events, 2);
-    EXPECT_EQ(s->metrics->unclassified_apneas, 2);
-    EXPECT_EQ(s->metrics->hypopneas, 0);
+    EXPECT_EQ(s->metrics->index_kind, SessionMetrics::IndexKind::AHI);
+    EXPECT_EQ(s->metrics->total_events, 3);
+    EXPECT_EQ(s->metrics->unclassified_apneas, 3);
+    EXPECT_EQ(s->metrics->hypopneas, 0) << "the fixture has no bit-4 run";
     EXPECT_EQ(s->metrics->obstructive_apneas, 0);
     EXPECT_EQ(s->metrics->central_apneas, 0);
 
-    // Two apneas in two minutes of recording.
-    EXPECT_NEAR(s->metrics->ahi, 60.0, 1.0);
+    // Three apneas in two minutes of recording.
+    EXPECT_NEAR(s->metrics->ahi, 90.0, 1.5);
+}
+
+// ── The DET rules on their own (made-up codes, 25 Hz) ──────────────────────
+
+namespace {
+
+std::vector<double> quiet(double seconds) { return std::vector<double>(static_cast<size_t>(seconds * 25), 0.0); }
+std::vector<double> flags(double seconds, unsigned bits) {
+    return std::vector<double>(static_cast<size_t>(seconds * 25), static_cast<double>(bits));
+}
+std::vector<double> join(std::initializer_list<std::vector<double>> parts) {
+    std::vector<double> out;
+    for (const auto& p : parts) out.insert(out.end(), p.begin(), p.end());
+    return out;
+}
+const auto kT0 = std::chrono::system_clock::time_point{} + std::chrono::hours(1);
+
+}  // namespace
+
+// Defined in SefamParser_Events.cpp (not in a header: the parser's own seam).
+namespace cpapdash::parser {
+std::vector<SleepEvent> sefamEventsFromDet(const std::vector<double>& codes, int freq,
+                                           std::chrono::system_clock::time_point start);
+}
+
+TEST(SefamDetRules, AHypopneaPerBitFourRunObstructiveWhenBitSevenIsInIt) {
+    const auto codes = join({quiet(5), flags(12, 1u << 4), quiet(20),
+                             flags(4, 1u << 4), flags(10, (1u << 4) | (1u << 7)), quiet(5)});
+    const auto ev = sefamEventsFromDet(codes, 25, kT0);
+    ASSERT_EQ(ev.size(), 2u);
+    EXPECT_EQ(ev[0].event_type, EventType::HYPOPNEA);
+    EXPECT_EQ(*ev[0].details, "Sefam hypopnea, central (DET bit 4)");
+    EXPECT_NEAR(ev[0].duration_seconds, 12.0, 0.05);
+    EXPECT_EQ(ev[0].timestamp, kT0 + std::chrono::seconds(5));
+    EXPECT_EQ(ev[1].event_type, EventType::HYPOPNEA);
+    EXPECT_EQ(*ev[1].details, "Sefam hypopnea, obstructive (DET bits 4 and 7)");
+    EXPECT_NEAR(ev[1].duration_seconds, 14.0, 0.05);
+}
+
+TEST(SefamDetRules, BitSevenUnderFivePercentOfTheRunIsCentral) {
+    // 20 s run, bit 7 on for 0.8 s (4%): central. 1.2 s (6%): obstructive.
+    const auto c = join({flags(19.2, 1u << 4), flags(0.8, (1u << 4) | (1u << 7))});
+    const auto o = join({flags(18.8, 1u << 4), flags(1.2, (1u << 4) | (1u << 7))});
+    EXPECT_EQ(*sefamEventsFromDet(c, 25, kT0).at(0).details, "Sefam hypopnea, central (DET bit 4)");
+    EXPECT_EQ(*sefamEventsFromDet(o, 25, kT0).at(0).details, "Sefam hypopnea, obstructive (DET bits 4 and 7)");
+}
+
+TEST(SefamDetRules, BitTwoMarksCloserThanTwoSecondsAreOneApnea) {
+    // 0.4 s mark, 1 s gap, 0.4 s mark: one apnea. Then 3 s gap, 0.2 s mark: another.
+    const auto codes = join({quiet(2), flags(0.4, 1u << 2), quiet(1), flags(0.4, 1u << 2),
+                             quiet(3), flags(0.2, 1u << 2), quiet(2)});
+    const auto ev = sefamEventsFromDet(codes, 25, kT0);
+    ASSERT_EQ(ev.size(), 2u);
+    for (const auto& e : ev) EXPECT_EQ(e.event_type, EventType::APNEA);
+    EXPECT_EQ(ev[0].timestamp, kT0 + std::chrono::seconds(2));
+    EXPECT_NEAR(ev[0].duration_seconds, 1.8, 0.05);
+    EXPECT_NEAR(ev[1].duration_seconds, 0.2, 0.05);
+}
+
+TEST(SefamDetRules, EventsComeOutInTimeOrderAndOtherBitsAreNotEvents) {
+    const auto codes = join({flags(3, (1u << 0) | (1u << 1) | (1u << 5) | (1u << 6)),
+                             flags(6, 1u << 4), quiet(2), flags(0.5, 1u << 2), quiet(1)});
+    const auto ev = sefamEventsFromDet(codes, 25, kT0);
+    ASSERT_EQ(ev.size(), 2u);
+    EXPECT_EQ(ev[0].event_type, EventType::HYPOPNEA);
+    EXPECT_EQ(ev[1].event_type, EventType::APNEA);
+    EXPECT_LT(ev[0].timestamp, ev[1].timestamp);
+    EXPECT_TRUE(sefamEventsFromDet({}, 25, kT0).empty());
+    EXPECT_TRUE(sefamEventsFromDet(codes, 0, kT0).empty());
 }
 
 TEST(SefamParse, EveryDetBitIsStillReported) {

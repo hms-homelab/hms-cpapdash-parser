@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 
 // Defined in SefamParser_Events.cpp, along with how the bits were identified.
 std::map<int, double> sefamDetBitShare(const std::vector<double>& codes);
-std::vector<SleepEvent> sefamApneasFromDet(const std::vector<double>& codes, int freq,
+std::vector<SleepEvent> sefamEventsFromDet(const std::vector<double>& codes, int freq,
                                            std::chrono::system_clock::time_point start);
 
 namespace {
@@ -362,17 +362,17 @@ std::unique_ptr<ParsedSession> SefamParser::parseSessionNamed(
 
     // ── Detections ───────────────────────────────────────────────────────────
     //
-    // Apneas only. DET is a bitfield of concurrent flags, and bit 2 is the one
-    // whose long runs coincide with the airflow actually stopping -- see
-    // SefamParser_Events.cpp for how that was established and for what the other
-    // seven bits appear to be.
+    // DET is a bitfield of concurrent flags: bit 2 marks an apnea's onset, bit 4
+    // a hypopnea, bit 7 inside it an obstructive one -- see
+    // SefamParser_Events.cpp for how that was established against OSCAR 2.2.0's
+    // reading of the same card.
     //
-    // No hypopneas, so this is an APNEA INDEX and not an AHI. Consumers must not
-    // grade it against AHI severity thresholds.
+    // Since 2026-12-18 (hms-cpap#247) the machine's hypopneas too (bit 4, their
+    // class from bit 7), and every bit-2 onset as an apnea: an AHI.
     {
         const std::vector<double>& det = samplesOf("DET");
         notes_.det_bit_share = sefamDetBitShare(det);
-        session->events = sefamApneasFromDet(det, rateOf("DET"), start);
+        session->events = sefamEventsFromDet(det, rateOf("DET"), start);
         session->has_events = !session->events.empty();
     }
 
@@ -501,17 +501,9 @@ std::unique_ptr<ParsedSession> SefamParser::parseSessionNamed(
     session->file_complete = true;
     session->calculateMetrics();
 
-    // The apneas above are real and evidenced. An AHI is not: it is apneas PLUS
-    // hypopneas, and no DET bit meets the hypopnea criterion (the only candidate
-    // sits at a 0.74 flow ratio where the definition requires 0.70 or less). So
-    // the number calculateMetrics() just put in `ahi` is an apnea count per
-    // hour.
-    //
-    // It is still computed and still stored. What it does not have is a severity
-    // meaning, so nothing may grade it or characterise it -- and when there is
-    // eventually something to compare it against, it is already there.
-    if (session->metrics)
-        session->metrics->index_kind = SessionMetrics::IndexKind::Ungraded;
+    // Apneas and hypopneas, the machine's own as OSCAR 2.2.0 reports them on
+    // the donor card (SefamParser_Events.cpp): an AHI, the default IndexKind.
+    // Until 2026-12-18 no hypopnea was read and this was marked Ungraded.
 
     return session;
 }

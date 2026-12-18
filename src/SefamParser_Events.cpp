@@ -2,9 +2,11 @@
 
 #include "cpapdash/parser/SefamParser.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cpapdash::parser {
@@ -35,29 +37,75 @@ namespace cpapdash::parser {
 //    6   839/h        0.6 s        --       breath phase
 //    7    25/h       16.4 s       0.86      flow limitation or snoring
 //
-// Bit 2 is the only bit whose long runs coincide with airflow actually
-// stopping; the next lowest ratio that occurs often is 0.74. It is also the only
-// bit that correlated with apneas derived independently from the flow waveform,
-// found before any of this and by an unrelated method.
+// Bits 5 and 6 fire about 841 times an hour, 14 a minute: the respiratory rate
+// our own breath detector finds, so they are the breath phase.
 //
-// Two things in that table are worth keeping in mind. Bits 5 and 6 fire about
-// 841 times an hour, which is 14 a minute -- the respiratory rate our own breath
-// detector finds independently, so they corroborate each other. And bit 4 is the
-// trap: event-shaped in duration, no airflow drop. Judging by shape alone would
-// have called it an apnea.
+// THE MACHINE'S OWN EVENTS (2026-12-18, hms-cpap#247). The table above read bit 4
+// as "event-shaped, no airflow drop", and required a 10 s run of bit 2. Both were
+// wrong, and the reference that showed it is the machine's own scoring as OSCAR
+// 2.2.0 reports it: the unmodified OSCAR program was RUN on the donor card (241
+// sessions; its source was not read) and its events were compared with the DET
+// runs, night by night. OSCAR: 686 obstructive and 190 clear-airway apneas, 1610
+// obstructive and 1098 central hypopneas. The rule above gave 94 apneas, of
+// which only 10 were near one of OSCAR's.
+//
+//   bit 4  HYPOPNEA. One per run: 2,707 runs for OSCAR's 2,708 hypopneas, the
+//          night counts in step (r 1.000), OSCAR's mark at the run's end
+//          (median -0.1 s). A hypopnea is a PARTIAL drop, which is why the
+//          full-collapse test above missed it.
+//   bit 7  set inside a bit-4 run: the hypopnea is OBSTRUCTIVE (57% of the run on
+//          average for OSCAR's obstructive ones, 4% for its central ones; 88%
+//          agree at a 5% share). The parser has one HYPOPNEA type, so the class
+//          goes in the event's details.
+//   bit 2  APNEA, but as an ONSET MARK, not a span: runs are mostly under a
+//          second, and OSCAR's mark comes about 12 s after the run (median).
+//          Runs less than 2 s apart are one apnea: 984 for OSCAR's 876, night
+//          counts r 0.955. No DET bit tells obstructive from central (every one
+//          tested sits at the 77% that calling them all obstructive gets), so an
+//          apnea stays APNEA, unclassified.
+//
+// OSCAR reports no events at all for a card whose .RAM and .BKP are missing
+// (tested on the donor card), so the machine's event list itself, and with it
+// the apnea's class and exact timing, is most likely in the .RAM, not yet read.
 
-/** The apnea flag. See the table above for how it was identified. */
+/** The apnea onset mark. */
 constexpr int kSefamApneaBit = 2;
+/** The hypopnea flag, one hypopnea per run. */
+constexpr int kSefamHypopneaBit = 4;
+/** Set inside a hypopnea's run: the hypopnea is obstructive. */
+constexpr int kSefamObstructiveBit = 7;
+/** Bit-2 runs closer than this are one apnea (1 s to 10 s all gave the same). */
+constexpr double kSefamApneaMergeSeconds = 2.0;
+/** The share of a hypopnea's run with bit 7 set that makes it obstructive. */
+constexpr double kSefamObstructiveShare = 0.05;
 
-/**
- * The shortest run that counts.
- *
- * The AASM criterion, and it is doing real work here rather than being
- * decorative: bit 2 also fires in sub-second bursts that are not events -- its
- * median run overall is under a second, and only the long ones show the airflow
- * collapse.
- */
-constexpr double kSefamApneaMinSeconds = 10.0;
+namespace {
+
+unsigned codeAt(const std::vector<double>& codes, size_t i) {
+    return static_cast<unsigned>(codes[i]) & 0xFFu;
+}
+
+/** [start, end) runs of `bit`, runs closer than `merge` samples joined. */
+std::vector<std::pair<size_t, size_t>> bitRuns(const std::vector<double>& codes, int bit, size_t merge) {
+    std::vector<std::pair<size_t, size_t>> runs;
+    const unsigned mask = 1u << bit;
+    for (size_t i = 0; i < codes.size();) {
+        if (!(codeAt(codes, i) & mask)) {
+            ++i;
+            continue;
+        }
+        size_t j = i;
+        while (j < codes.size() && (codeAt(codes, j) & mask)) ++j;
+        if (!runs.empty() && i - runs.back().second < merge)
+            runs.back().second = j;
+        else
+            runs.emplace_back(i, j);
+        i = j;
+    }
+    return runs;
+}
+
+}  // namespace
 
 std::map<int, double> sefamDetBitShare(const std::vector<double>& codes) {
     std::map<int, double> share;
@@ -78,7 +126,7 @@ std::map<int, double> sefamDetBitShare(const std::vector<double>& codes) {
     return share;
 }
 
-std::vector<SleepEvent> sefamApneasFromDet(
+std::vector<SleepEvent> sefamEventsFromDet(
     const std::vector<double>& codes,
     int freq,
     std::chrono::system_clock::time_point start)
@@ -86,59 +134,47 @@ std::vector<SleepEvent> sefamApneasFromDet(
     std::vector<SleepEvent> events;
     if (freq <= 0 || codes.empty()) return events;
 
-    const unsigned mask = 1u << kSefamApneaBit;
-    const size_t min_samples =
-        static_cast<size_t>(std::llround(kSefamApneaMinSeconds * freq));
-
-    size_t run_start = 0;
-    size_t run = 0;
-
-    auto flush = [&](size_t end_index) {
-        if (run < min_samples) return;
-
-        SleepEvent ev;
-        // APNEA, not OBSTRUCTIVE and not CENTRAL. That airflow stopped is
-        // measured; telling obstructive from central needs effort belts, and the
-        // device may well distinguish them on another bit we have not
-        // identified. Under SDD-004 a bare APNEA counts toward the index without
-        // claiming a mechanism.
-        ev.event_type = EventType::APNEA;
-        ev.timestamp = start + std::chrono::milliseconds(
-            static_cast<long long>(std::llround(1000.0 * run_start / freq)));
-        ev.duration_seconds = static_cast<double>(run) / freq;
-        ev.details = "Sefam apnea (DET bit 2)";
-        events.push_back(std::move(ev));
-        (void)end_index;
+    auto at = [&](size_t i) {
+        return start + std::chrono::milliseconds(static_cast<long long>(std::llround(1000.0 * i / freq)));
     };
 
-    for (size_t i = 0; i < codes.size(); ++i) {
-        const unsigned v = static_cast<unsigned>(codes[i]) & 0xFFu;
-        if (v & mask) {
-            if (run == 0) run_start = i;
-            ++run;
-        } else if (run) {
-            flush(i);
-            run = 0;
-        }
+    // Apneas: each bit-2 onset mark, runs closer than 2 s joined. APNEA, never
+    // OBSTRUCTIVE or CENTRAL: nothing on DET says which (above). The duration
+    // is the mark's own length; the apnea itself runs on past it.
+    const auto merge = static_cast<size_t>(std::llround(kSefamApneaMergeSeconds * freq));
+    for (const auto& [a, b] : bitRuns(codes, kSefamApneaBit, merge)) {
+        SleepEvent ev;
+        ev.event_type       = EventType::APNEA;
+        ev.timestamp        = at(a);
+        ev.duration_seconds = static_cast<double>(b - a) / freq;
+        ev.details          = "Sefam apnea (DET bit 2)";
+        events.push_back(std::move(ev));
     }
-    if (run) flush(codes.size());
 
+    // Hypopneas: one per bit-4 run, obstructive when bit 7 covers at least 5%
+    // of it, central otherwise.
+    const unsigned obstructive = 1u << kSefamObstructiveBit;
+    for (const auto& [a, b] : bitRuns(codes, kSefamHypopneaBit, 0)) {
+        size_t on = 0;
+        for (size_t i = a; i < b; ++i)
+            if (codeAt(codes, i) & obstructive) ++on;
+        const bool is_obstructive = static_cast<double>(on) >= kSefamObstructiveShare * static_cast<double>(b - a);
+        SleepEvent ev;
+        ev.event_type       = EventType::HYPOPNEA;
+        ev.timestamp        = at(a);
+        ev.duration_seconds = static_cast<double>(b - a) / freq;
+        ev.details          = is_obstructive ? "Sefam hypopnea, obstructive (DET bits 4 and 7)"
+                                             : "Sefam hypopnea, central (DET bit 4)";
+        events.push_back(std::move(ev));
+    }
+
+    std::stable_sort(events.begin(), events.end(),
+                     [](const SleepEvent& x, const SleepEvent& y) { return x.timestamp < y.timestamp; });
     return events;
 }
 
-// WHAT THIS DELIBERATELY DOES NOT DO.
-//
-// It does not produce hypopneas, so what comes out is an APNEA INDEX and NOT an
-// AHI. Bit 0 is the only hypopnea candidate and its flow ratio of 0.74 does not
-// meet the <= 0.70 the definition requires, so calling it one would be a guess
-// that lands directly in a clinical index.
-//
-// That matters downstream more than it looks. ParsedSession::calculateMetrics()
-// puts these in `ahi`, because that field is the only one there is, and the web
-// front end grades `ahi` against the AASM severity thresholds of 5, 15 and 30.
-// A Sefam user therefore gets an AHI-shaped badge computed from half the
-// measurement. Until a consumer can tell the two apart -- an index-kind flag
-// alongside the number -- a Sefam index must not be presented as an AHI.
+// Apneas and hypopneas, both the machine's own: the index is an AHI (SDD-081's
+// IndexKind::AHI), graded like any machine's.
 
 } // namespace cpapdash::parser
 
